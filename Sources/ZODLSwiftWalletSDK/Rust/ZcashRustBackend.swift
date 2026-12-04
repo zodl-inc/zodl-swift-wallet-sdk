@@ -1429,7 +1429,8 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
     }
 
     // DB-READ (audited 2026-09-01): get_wallet_summary — verified no INSERT/UPDATE/DELETE/DDL
-    // across its whole body; the summary pointer is freed before this function returns.
+    // across its whole body; its connection is noncreating and read-only. The summary pointer is
+    // freed before this function returns.
     private func getUnmaskedWalletSummary() throws -> WalletSummary? {
         let summaryPtr = withSpendAuthority { authority, count in
             zcashlc_get_wallet_summary(

@@ -1169,6 +1169,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Wallet-summary reads use noncreating read-only connections, including Slipstream's detached
+  refresh worker, recovery balances, and post-recovery hold checks. A direct or uncached summary
+  of a missing wallet returns the existing error result instead of creating an empty database.
 - `zcashlc_voting_session_open` with a null `TorRuntime` and `is_custom_server` false opens an
   OHTTP session when the round's chain or PIR endpoints include `svote.zcashlabs.com`,
   `207-180-214-226.sslip.io`, `vote.atlasstaking.com`, `zvote.polkachu.com`,

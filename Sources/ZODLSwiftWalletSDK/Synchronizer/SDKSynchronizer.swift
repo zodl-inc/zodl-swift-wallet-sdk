@@ -23,6 +23,7 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
     public private(set) var latestState: SynchronizerState = .zero
     // Keep status transitions and authority refreshes ordered across suspended database reads.
     private let stateUpdates = LifecycleQueue()
+    let balanceReadGate = BalanceReadGate()
     private let authorityObservation = SpendAuthorityObservation()
     private var stateAuthorityRevision: UInt64?
 
@@ -971,6 +972,9 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
                 return
             }
 
+            let balanceSuspension = balanceReadGate.suspend()
+            // Every admitted refresh finishes before the processor can delete wallet files.
+            await stateUpdates.enqueue {}.value
             let healthTransition = OSAllocatedUnfairLock<UUID?>(initialState: nil)
             let context = AfterSyncHooksManager.WipeContext(
                 prewipe: { [weak self] in
@@ -985,6 +989,7 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
                         await self?.submitPlanStore.wipe()
                     }
                     await self?.updateStatus(.unprepared)
+                    balanceSuspension.resume()
                     if let self, let transition = healthTransition.withLock({ $0 }) {
                         self.healthOwner.settle(transition: transition, endpoint: self.initializer.endpoint)
                     }
@@ -999,6 +1004,8 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
             do {
                 try await blockProcessor.wipe(context: context)
             } catch {
+                balanceSuspension.resume()
+                await refreshAuthorityBalances()
                 if let transition = healthTransition.withLock({ $0 }) {
                     healthOwner.settle(transition: transition, endpoint: initializer.endpoint)
                 }
@@ -2127,9 +2134,11 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
         )
     }
 
-    private func refreshAuthorityBalances() async {
+    func refreshAuthorityBalances() async {
+        guard balanceReadGate.isOpen else { return }
         await stateUpdates.enqueue { [weak self] in
             guard let self else { return }
+            guard self.balanceReadGate.isOpen else { return }
             let currentStatus = await self.status
             guard currentStatus.isPrepared else { return }
             await self.publishSnapshot(status: currentStatus, updateExternalStatus: true)
@@ -2160,9 +2169,11 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
     }
 
     private func publishSnapshot(status: InternalSyncStatus, updateExternalStatus: Bool) async {
-        while true {
+        let generation = balanceReadGate.generation
+        while balanceReadGate.allows(generation) {
             let revision = initializer.spendAuthority.revision
             let newState = await snapshotState(status: status, authorityRevision: revision)
+            guard balanceReadGate.allows(generation) else { return }
             guard revision == initializer.spendAuthority.revision else { continue }
             guard await self.status != .unprepared else { return }
             guard revision == initializer.spendAuthority.revision else { continue }

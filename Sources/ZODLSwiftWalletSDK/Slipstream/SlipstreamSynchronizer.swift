@@ -93,6 +93,7 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
     private nonisolated let authorityObservation = SpendAuthorityObservation()
     // Polling, standalone reads, and authority refreshes share one balance-read lane.
     private nonisolated let balanceReads = LifecycleQueue()
+    nonisolated let balanceReadGate = BalanceReadGate()
     private var stateAuthorityRevision: UInt64?
     // TODO: [#1755] never updated (engine has no connection-state callback yet; P5).
     public nonisolated var connectionState: ConnectionState { .idle }
@@ -593,12 +594,15 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
         // is a trivial snapshot→state mapping — the summary-derived warm-start math this
         // block used to carry (summaryProgress/isRecovering(summary)) is deleted. Balances
         // still come from the unified summary (recovery-safe at every phase, D-1/E-1).
+        let balanceGeneration = balanceReadGate.generation
+        guard balanceReadGate.allows(balanceGeneration), !engineClosedByWipe else { throw ZcashError.synchronizerNotPrepared }
         let snap = await engine.snapshot()
         currentlyRecovering = snap?.isRecovering == 1
         var summaries = await walletBalanceSnapshots()
         while summaries.authorityRevision != initializer.spendAuthority.revision {
             summaries = await walletBalanceSnapshots()
         }
+        guard balanceReadGate.allows(balanceGeneration), !engineClosedByWipe else { throw ZcashError.synchronizerNotPrepared }
         let summary = summaries.visible
         // [MOB-1852] From this call's OWN tuple, never from `currentlySpendableMasked`: this
         // emission's balances are `summary?.accountBalances ?? [:]` — freshly computed here, not
@@ -1033,7 +1037,8 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
         // fetch, so this is the check that keeps a stale tick from emitting state for a pass that
         // is gone, driving the resubmission check into a wipe's deleted files, or announcing
         // transactions for a wallet that no longer has them.
-        guard isCurrent(), summaries.authorityRevision == initializer.spendAuthority.revision else { return }
+        guard isCurrent(), balanceReadGate.isOpen,
+              summaries.authorityRevision == initializer.spendAuthority.revision else { return }
         let summary = summaries.visible
         let fallbackBalances = stateAuthorityRevision == summaries.authorityRevision
             ? latestState.accountsBalances : latestState.accountsBalances.mapValues { $0.asWatchOnly() }
@@ -1643,28 +1648,37 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
     /// members — but every call site's `.visible` / `.local` / `.isSpendableMasked` member access
     /// reads identically either way.
     private func walletBalanceSnapshots() async -> WalletBalanceSnapshots {
-        while true {
+        let generation = balanceReadGate.generation
+        while balanceReadGate.allows(generation) {
             let snapshots = await balanceReads.enqueue {
-                await self.currentWalletBalanceSnapshots()
+                await self.currentWalletBalanceSnapshots(generation: generation)
             }.value
+            guard balanceReadGate.allows(generation) else { break }
             guard snapshots.authorityRevision == initializer.spendAuthority.revision else { continue }
             return snapshots
         }
+        return unavailableBalanceSnapshots()
     }
 
-    private func currentWalletBalanceSnapshots() async -> WalletBalanceSnapshots {
-        while true {
+    private func currentWalletBalanceSnapshots(generation: UInt64) async -> WalletBalanceSnapshots {
+        while balanceReadGate.allows(generation) {
             let revision = initializer.spendAuthority.revision
-            let snapshots = await readWalletBalanceSnapshots(authorityRevision: revision)
+            let snapshots = await readWalletBalanceSnapshots(authorityRevision: revision, generation: generation)
             guard revision == initializer.spendAuthority.revision else { continue }
             return snapshots
         }
+        return unavailableBalanceSnapshots()
     }
 
-    private func readWalletBalanceSnapshots(authorityRevision: UInt64) async -> WalletBalanceSnapshots {
+    private func unavailableBalanceSnapshots() -> WalletBalanceSnapshots {
+        WalletBalanceSnapshots(visible: nil, local: nil, isSpendableMasked: nil, authorityRevision: initializer.spendAuthority.revision)
+    }
+
+    private func readWalletBalanceSnapshots(authorityRevision: UInt64, generation: UInt64) async -> WalletBalanceSnapshots {
         // [MOB-1850] The policy is spelled out for the same reason the drain capacity is: it is the
         // concrete engine's own default, restated because a protocol requirement cannot carry one.
         let summary = await engine.walletSummary(confirmationsPolicy: ConfirmationsPolicy.defaultTransferPolicy())
+        guard balanceReadGate.allows(generation) else { return unavailableBalanceSnapshots() }
         let provider = initializer.rustBackend as? LocalBalanceProviding
         let local = try? await provider?.getLocalAccountBalances()
         guard let summary else {
@@ -1679,11 +1693,11 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
         return WalletBalanceSnapshots(visible: summary, local: local, isSpendableMasked: false, authorityRevision: authorityRevision)
     }
 
-    private func refreshAuthorityBalances() async {
-        while latestState.internalSyncStatus.isPrepared {
+    func refreshAuthorityBalances() async {
+        while balanceReadGate.isOpen && latestState.internalSyncStatus.isPrepared {
             let sessionID = latestState.syncSessionID
             let summaries = await walletBalanceSnapshots()
-            guard latestState.internalSyncStatus.isPrepared else { return }
+            guard balanceReadGate.isOpen, latestState.internalSyncStatus.isPrepared else { return }
             guard latestState.syncSessionID == sessionID,
                   summaries.authorityRevision == initializer.spendAuthority.revision else { continue }
             let current = latestState
@@ -2581,6 +2595,11 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
 
     /// The queued body of `wipe()`.
     private func wipeOnLifecycleQueue(_ subject: PassthroughSubject<Void, Error>) async {
+        let balanceSuspension = balanceReadGate.suspend()
+        defer {
+            balanceSuspension.resume()
+            Task { [weak self] in await self?.refreshAuthorityBalances() }
+        }
         torIntendedRunning = nil
         passGeneration += 1
         // [MOB-1850] Captured before `isRunning` is cleared, for the same reason every account
@@ -2594,6 +2613,8 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
         // retries, which also validate their pass generation before any store access. Joining here
         // would deadlock waiting for a retry whose lifecycle turn is behind this wipe.
         resubmissionTask?.cancel()
+        // Drain admitted reads before closing the engine or deleting any wallet files.
+        await balanceReads.enqueue {}.value
 
         // 2. Stop the in-flight sync (non-blocking cancel in Rust).
         // [MOB-1850] A wipe is a deliberate stop that brings no pass of its own back up, so a
@@ -2616,6 +2637,7 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
         pendingEndpointReconciliation = nil
         healthEngineClosed = true
         await engine.close()
+        engineClosedByWipe = true
 
         // 3a. Reset the per-handle tx-set-version mirror: the engine handle is being
         //     destroyed, so the Rust-side monotonic counter restarts at 0 on next open().
@@ -2658,13 +2680,13 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
 
             // 7. Reset state to unprepared/zero, and keep the engine closed until the next `prepare`
             //    opens it: a switch before that only records its server (`engineClosedByWipe`).
-            engineClosedByWipe = true
             stateSubject.send(.zero)
 
             // 8. Signal completion after the selected route has settled.
             healthOwner.settle(transition: healthTransition, endpoint: currentEndpoint)
             subject.send(completion: .finished)
         } catch {
+            stateSubject.send(.zero)
             healthOwner.settle(transition: healthTransition, endpoint: currentEndpoint)
             subject.send(completion: .failure(error))
         }

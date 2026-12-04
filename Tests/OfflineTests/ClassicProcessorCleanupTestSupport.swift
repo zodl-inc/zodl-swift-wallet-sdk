@@ -18,11 +18,15 @@ struct ClassicProcessorCleanupFixture {
         storageDirectory: URL,
         endpoint: LightWalletEndpoint = LightWalletEndpointBuilder.default,
         endpointSubmitter: EndpointSubmitter? = nil,
-        spendAuthority: SpendAuthorityProvider = SpendAuthorityProvider()
+        spendAuthority: SpendAuthorityProvider = SpendAuthorityProvider(),
+        backend: ZcashRustBackendWeldingMock = ZcashRustBackendWeldingMock(),
+        submitPlanStore: SubmitPlanStoring? = nil
     ) async throws -> ClassicProcessorCleanupFixture {
         let container = DIContainer()
         container.isTestEnvironment = true
-        let backend = ZcashRustBackendWeldingMock()
+        if let submitPlanStore {
+            container.mock(type: SubmitPlanStoring.self, isSingleton: true) { _ in submitPlanStore }
+        }
         let account = Account(
             id: TestsData.mockedAccountUUID,
             name: "Gift card",

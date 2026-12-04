@@ -63,6 +63,9 @@ Both synchronizers refresh and publish balances after provider updates, includin
 and without a sync-status change. Updates during a summary read cause that read to be retried
 before publication. If a fresh summary is unavailable, retained balances are conservatively shown
 as watch-only until they can be reclassified.
+Wipe closes refresh admission and drains in-flight reads before deleting files. Native summary
+walks, including detached Slipstream refreshes, use read-only connections that cannot recreate
+a deleted wallet.
 
 `PoolBalance.watchOnlyValue` is included in `total()`. `uneconomicValue` is separate and excluded
 from the economically relevant total, matching librustzcash. Locked funds remain in the total

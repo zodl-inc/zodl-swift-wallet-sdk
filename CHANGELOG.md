@@ -41,6 +41,10 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Fixed
 
+- Authority-triggered balance refreshes cannot recreate wallet files during `Synchronizer.wipe()`.
+  Both synchronizers drain admitted reads before deletion and block new refreshes until unprepared.
+  `SlipstreamSynchronizer` also becomes unprepared if file deletion fails after its engine closes;
+  call `prepare()` before using that closed wallet again.
 - Transaction resubmission no longer resends ZIP 318 migration transactions (preparations and
   transfers into the wallet's own account). Only the migration broadcaster sends them, over the
   migration's own Tor choice. Before, a migration transaction that stayed unmined could be resent

@@ -2175,6 +2175,8 @@ pub unsafe extern "C" fn zcashlc_max_scanned_height(
 /// confirmations.
 ///
 /// Returns `fully_scanned_height = -1` if the wallet has no balance data available.
+/// Opens read-only without creating a database. A missing wallet returns null with a last error,
+/// rather than the no-balance-data sentinel.
 ///
 /// # Safety
 ///
@@ -2199,7 +2201,7 @@ pub unsafe extern "C" fn zcashlc_get_wallet_summary(
     let res = catch_panic(|| {
         let authority = unsafe { spend_authority::from_ffi(authority, authority_len)? };
         let network = parse_network(network_id)?;
-        let db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
+        let db_data = unsafe { wallet_db_read_only(system_rng(), db_data, db_data_len, network)? };
         let confirmations_policy = wallet::ConfirmationsPolicy::try_from(confirmations_policy)?;
 
         match db_data
@@ -9049,6 +9051,8 @@ pub struct SlipstreamHandle {
     summary_cache: std::sync::Arc<std::sync::Mutex<Option<SummaryCacheEntry>>>,
     /// [API v2.1 E-1] One background refresh in flight at a time.
     summary_refresh_inflight: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    #[cfg(test)]
+    summary_refresh_test_hooks: Option<SummaryRefreshTestHooks>,
     /// [#1806] Last successfully-read recovery-balance nets (account-uuid bytes → reconciled
     /// net zatoshi), used ONLY as a fallback when the bounded (250 ms) read of
     /// `ext_slipstream_v_recovery_balance` is contended — so a momentarily-locked view never
@@ -9103,8 +9107,18 @@ struct SummaryCacheEntry {
     walked_while_recovering: bool,
 }
 
+#[cfg(test)]
+#[derive(Clone)]
+struct SummaryRefreshTestHooks {
+    before_open: std::sync::Arc<dyn Fn() + Send + Sync>,
+    finished: std::sync::Arc<dyn Fn() + Send + Sync>,
+}
+
 /// [API v2.1 E-1] Idle refresh TTL — matches the SDK's historical idle/error refetch cadence.
 const SUMMARY_IDLE_TTL: std::time::Duration = std::time::Duration::from_secs(2);
+
+#[cfg(test)]
+mod wallet_summary_lifecycle_tests;
 /// [API v2.1 E-2] The stop→start hop tip freshness survives while the handle knows no tip yet:
 /// 1.6 blocks at the 75-second spacing that holds from Blossom until NU7, which is also the flat
 /// window the legacy synchronizer's `SDKFlags.sdkStarted()` keeps.
@@ -9425,6 +9439,8 @@ pub unsafe extern "C" fn zcashlc_slipstream_open(
             summary_refresh_inflight: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
                 false,
             )),
+            #[cfg(test)]
+            summary_refresh_test_hooks: None,
             // [#1806] Empty until the first successful recovery-balance read fills it.
             recovery_nets_cache: std::sync::Mutex::new(None),
             // Freshness baseline = the refresh COUNTER (0 on a fresh handle; the E-3 seed
@@ -10449,8 +10465,8 @@ fn read_unmined_spend_accounts_conn(
 fn read_unmined_spend_accounts(
     db_path: &std::path::Path,
 ) -> anyhow::Result<std::collections::HashSet<[u8; 16]>> {
-    let conn =
-        rusqlite::Connection::open(db_path).map_err(|e| anyhow!("unmined-spend open: {}", e))?;
+    let conn = wallet_db_connection(db_path, WalletDbAccess::ReadOnly)
+        .map_err(|e| anyhow!("unmined-spend open: {}", e))?;
     conn.busy_timeout(std::time::Duration::from_millis(250))
         .map_err(|e| anyhow!("unmined-spend busy_timeout: {}", e))?;
     read_unmined_spend_accounts_conn(&conn)
@@ -10541,7 +10557,7 @@ fn serve_wallet_summary(
     // last successfully-read nets (or an empty map, which zeroes every balance — safe).
     let resolve_recovery_nets = || -> std::collections::HashMap<[u8; 16], i64> {
         let read = || -> anyhow::Result<std::collections::HashMap<[u8; 16], i64>> {
-            let conn = rusqlite::Connection::open(db_path)
+            let conn = wallet_db_connection(db_path, WalletDbAccess::ReadOnly)
                 .map_err(|e| anyhow!("recovery balance open: {}", e))?;
             conn.busy_timeout(std::time::Duration::from_millis(250))
                 .map_err(|e| anyhow!("recovery balance busy_timeout: {}", e))?;
@@ -10644,6 +10660,8 @@ fn serve_wallet_summary(
 ///
 /// Returns null on error; a summary with `fully_scanned_height == -1` when the wallet has
 /// no balance data yet.
+/// Every summary walk opens read-only without creating wallet files, including detached refreshes
+/// that may outlive the handle.
 ///
 /// # Safety
 ///
@@ -10717,7 +10735,7 @@ pub unsafe extern "C" fn zcashlc_slipstream_wallet_summary(
                 // refresh below then replaces it once the first scan commits real balances.
                 let path_bytes = db_path.as_os_str().as_bytes();
                 let db_data = unsafe {
-                    wallet_db(
+                    wallet_db_read_only(
                         system_rng(),
                         path_bytes.as_ptr(),
                         path_bytes.len(),
@@ -10761,13 +10779,19 @@ pub unsafe extern "C" fn zcashlc_slipstream_wallet_summary(
                     let thread_shared_authority = std::sync::Arc::clone(&shared_authority);
                     let (ranges_at, state_at, recovering_at) =
                         (snap.ranges_completed, snap.state, snap.is_recovering == 1);
+                    #[cfg(test)]
+                    let test_hooks = handle.summary_refresh_test_hooks.clone();
                     std::thread::spawn(move || {
+                        #[cfg(test)]
+                        if let Some(hooks) = &test_hooks {
+                            (hooks.before_open)();
+                        }
                         let walk = || -> anyhow::Result<
                             Option<zcash_client_backend::data_api::WalletSummary<AccountUuid>>,
                         > {
                             let path_bytes = thread_db_path.as_os_str().as_bytes();
                             let db_data = unsafe {
-                                wallet_db(
+                                wallet_db_read_only(
                                     system_rng(),
                                     path_bytes.as_ptr(),
                                     path_bytes.len(),
@@ -10798,6 +10822,10 @@ pub unsafe extern "C" fn zcashlc_slipstream_wallet_summary(
                         }
                         // Always clears — on the stored, walked-None, and Err paths alike.
                         inflight.store(false, std::sync::atomic::Ordering::SeqCst);
+                        #[cfg(test)]
+                        if let Some(hooks) = &test_hooks {
+                            (hooks.finished)();
+                        }
                     });
                 }
                 (entry.summary, entry.walked_while_recovering)

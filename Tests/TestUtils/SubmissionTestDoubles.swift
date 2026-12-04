@@ -385,6 +385,7 @@ final class SubmitPlanStoringMock: SubmitPlanStoring {
     private(set) var deletePlansReceivedTxIds: [[Data]] = []
     private(set) var clearCallsCount = 0
     private(set) var wipeCallsCount = 0
+    var wipeHandler: (() async -> Void)?
     private var lifecycleGeneration = 0
     /// Mirrors the real store's backing database file: `wipe()` deletes it, and any write that
     /// would reach the real store's `connection()` recreates it. `recordPlanForAwaitingTransaction`
@@ -562,5 +563,6 @@ final class SubmitPlanStoringMock: SubmitPlanStoring {
         plans.removeAll()
         storeUnavailable = false
         storeFileExists = false
+        await wipeHandler?()
     }
 }
