@@ -691,6 +691,10 @@ public actor GiftCardRedeemer {
         // Native preparation can finish after caller cancellation. Retain its account before
         // checking cancellation, so a later check cannot delete this already prepared wallet.
         accountUUID = account.id
+        // This redeemer owns the card's software seed, supplied to prepare above. Its private
+        // wallet can therefore sign for both Orchard-family pools without requesting secrets
+        // again for balance or proposal queries.
+        initializer.spendAuthority.update(SpendAuthority(accounts: [account.id: [.orchard, .ironwood]]))
         try Task.checkCancellation()
         return account.id
     }

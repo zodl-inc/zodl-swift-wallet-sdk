@@ -10,12 +10,11 @@ use pczt::roles::{
     combiner::Combiner, creator::Creator, io_finalizer::IoFinalizer, signer::Signer,
     spend_finalizer::SpendFinalizer, tx_extractor::TransactionExtractor,
 };
-use transparent::{
-    bundle::{OutPoint, TxOut},
-    keys::IncomingViewingKey as _,
-};
+use transparent::bundle::{OutPoint, TxOut};
 use zcash_address::unified::{Fvk, Revision, Ufvk, Uitem};
-use zcash_keys::keys::{UnifiedFullViewingKey, UnifiedSpendingKey};
+use zcash_keys::keys::{
+    UnifiedFullViewingKey, UnifiedSpendingKey, transparent::IncomingViewingKey as _,
+};
 use zcash_primitives::transaction::{
     builder::{BuildConfig, Builder, BundlePadding, PcztResult},
     fees::zip317,
@@ -412,7 +411,7 @@ const PAIRING_SEED: [u8; 32] = [7u8; 32];
 /// The identity a device holding `seed` answers, built the way the device builds it: from the
 /// secret key at `m/44'/1'/0'/0/0`, through a `GET_WALLET_PUBLIC_KEY` reply.
 fn device_identity_of_seed(seed: &[u8]) -> CString {
-    let secret = transparent::keys::AccountPrivKey::from_seed(
+    let secret = zcash_keys::keys::transparent::AccountPrivKey::from_seed(
         &zcash_protocol::consensus::TEST_NETWORK,
         seed,
         AccountId::ZERO,
@@ -563,7 +562,7 @@ fn the_device_address_is_the_orchard_receiver_at_index_zero_alone() {
         AccountId::ZERO,
     )
     .expect("a spending key derives");
-    let receiver = FullViewingKey::from(usk.orchard())
+    let receiver = FullViewingKey::from(usk.orchard().expect("fixture Orchard key"))
         .address_at(0u32, Scope::External)
         .to_raw_address_bytes();
     let on_device = zcash_address::unified::Address::try_from_items(
@@ -661,6 +660,7 @@ fn v5_network() -> LocalNetwork {
         nu6_2: Some(BlockHeight::from_u32(9)),
         nu6_3: None,
         nu7: None,
+        nu8: None,
     }
 }
 
@@ -683,7 +683,7 @@ impl Wallet {
 
     fn external(&self) -> (TransparentAddress, NonHardenedChildIndex) {
         self.ufvk
-            .transparent()
+            .p2pkh()
             .expect("transparent")
             .derive_external_ivk()
             .expect("external ivk")
@@ -692,7 +692,7 @@ impl Wallet {
 
     fn internal(&self) -> (TransparentAddress, NonHardenedChildIndex) {
         self.ufvk
-            .transparent()
+            .p2pkh()
             .expect("transparent")
             .derive_internal_ivk()
             .expect("internal ivk")
@@ -724,7 +724,7 @@ impl Wallet {
             zip32_account: AccountId::ZERO,
             seed_fingerprint: None,
             orchard_fvk: self.ufvk.orchard().cloned(),
-            transparent_key: self.ufvk.transparent().cloned(),
+            transparent_key: self.ufvk.p2pkh().cloned(),
             caps,
         }
     }
@@ -763,7 +763,7 @@ fn transparent_only_pczt(wallet: &Wallet) -> Pczt {
     let (_, external_index) = wallet.external();
     let pubkey = wallet
         .ufvk
-        .transparent()
+        .p2pkh()
         .expect("transparent")
         .derive_address_pubkey(TransparentKeyScope::EXTERNAL, external_index)
         .expect("pubkey");
@@ -871,7 +871,9 @@ impl FakeLedger<'_> {
             0x40 => wallet_public_key_reply(&device_key(DEVICE_KEY_BYTE)),
             0x57 => {
                 let index = usize::from(p2);
-                let ask = SpendAuthorizingKey::from(self.wallet.usk.orchard());
+                let ask = SpendAuthorizingKey::from(
+                    self.wallet.usk.orchard().expect("fixture Orchard key"),
+                );
                 let mut signer = Signer::new(self.shaped.clone()).expect("signer");
                 signer
                     .sign_orchard(crate::system_rng(), index, &ask)
@@ -895,6 +897,7 @@ impl FakeLedger<'_> {
                     .wallet
                     .usk
                     .transparent()
+                    .expect("fixture transparent key")
                     .derive_external_secret_key(external_index)
                     .expect("secret key");
                 let sig = secp256k1::Secp256k1::signing_only()
@@ -920,6 +923,11 @@ fn run_ceremony(state: SessionState, wallet: &Wallet) -> (Vec<u8>, Vec<u8>) {
     };
     let handle = Box::into_raw(Box::new(FfiLedgerSignSession {
         inner: Mutex::new(state),
+        authority: std::sync::Arc::new(std::sync::RwLock::new((
+            0,
+            zcash_client_backend::data_api::spend_authority::SpendAuthority::none(),
+        ))),
+        authority_revision: 0,
     }));
 
     let mut reviews = 0;
@@ -998,6 +1006,30 @@ fn a_session_is_refused_for_a_transaction_the_device_cannot_sign() {
 }
 
 #[test]
+fn authority_updates_refuse_a_cached_ledger_session_before_an_apdu_is_returned() {
+    let wallet = Wallet::new();
+    let state = build_session(
+        transparent_only_pczt(&wallet),
+        wallet.inputs(DeviceCaps::from_version(3, 9, 3)),
+        &|address| wallet.lookup(address),
+    )
+    .expect("session");
+    let authority = std::sync::Arc::new(std::sync::RwLock::new((
+        0,
+        zcash_client_backend::data_api::spend_authority::SpendAuthority::none(),
+    )));
+    let handle = Box::into_raw(Box::new(FfiLedgerSignSession {
+        inner: Mutex::new(state),
+        authority: std::sync::Arc::clone(&authority),
+        authority_revision: 0,
+    }));
+    authority.write().unwrap().0 += 1;
+    assert!(unsafe { zcashlc_ledger_sign_session_next_step(handle) }.is_null());
+    assert!(take_error().reason.contains("Spend authority changed"));
+    unsafe { zcashlc_ledger_free_sign_session(handle) };
+}
+
+#[test]
 fn a_different_device_is_refused_before_the_transaction_is_streamed() {
     let wallet = Wallet::new();
     let mut inputs = wallet.inputs(DeviceCaps::from_version(3, 9, 3));
@@ -1015,6 +1047,11 @@ fn a_different_device_is_refused_before_the_transaction_is_streamed() {
     };
     let handle = Box::into_raw(Box::new(FfiLedgerSignSession {
         inner: Mutex::new(state),
+        authority: std::sync::Arc::new(std::sync::RwLock::new((
+            0,
+            zcash_client_backend::data_api::spend_authority::SpendAuthority::none(),
+        ))),
+        authority_revision: 0,
     }));
 
     let status = loop {

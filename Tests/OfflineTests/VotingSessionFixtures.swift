@@ -116,7 +116,8 @@ extension XCTestCase {
         let accounts = try await rustBackend.listAccounts()
         let account = try XCTUnwrap(accounts.first, "the fixture wallet holds no account")
 
-        let backend = VotingRustBackend()
+        let authority = SpendAuthorityProvider(SpendAuthority(accounts: [account.id: [.ironwood]]))
+        let backend = VotingRustBackend(spendAuthority: authority)
         let sidecar = root.appendingPathComponent("voting.sqlite3")
         try backend.open(path: sidecar.path, networkId: NetworkType.testnet.networkId)
         addTeardownBlock { backend.close() }

@@ -45,9 +45,14 @@ extension ZcashTestCase {
         network: ZcashNetwork = ZcashNetworkBuilder.network(for: .testnet),
         alternateEndpoints: [LightWalletEndpoint] = [],
         restoreAnchor: SlipstreamAnchorResolver? = nil,
-        torTransition: TorRouteTransition = TorRouteTransition()
+        torTransition: TorRouteTransition = TorRouteTransition(),
+        spendAuthority: SpendAuthorityProvider = SpendAuthorityProvider(),
+        submitPlanStore: SubmitPlanStoring? = nil
     ) throws -> SlipstreamSynchronizer {
         let container = container ?? mockContainer!
+        if let submitPlanStore {
+            container.mock(type: SubmitPlanStoring.self, isSingleton: true) { _ in submitPlanStore }
+        }
         let welding = welding ?? ZcashRustBackendWeldingMock()
         if welding.listAccountsReturnValue == nil {
             welding.listAccountsReturnValue = []
@@ -80,7 +85,8 @@ extension ZcashTestCase {
             outputParamsURL: try __outputParamsURL(),
             saplingParamsSourceURL: SaplingParamsSourceURL.tests,
             isTorEnabled: false,
-            isExchangeRateEnabled: false
+            isExchangeRateEnabled: false,
+            spendAuthority: spendAuthority
         )
 
         if let restoreAnchor {

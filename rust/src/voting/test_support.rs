@@ -101,7 +101,9 @@ pub(crate) fn keystone_request_signed_under(
         AccountId::ZERO,
     )
     .expect("unified spending key");
-    let randomized = orchard::keys::SpendAuthorizingKey::from(usk.orchard()).randomize(alpha);
+    let randomized =
+        orchard::keys::SpendAuthorizingKey::from(usk.orchard().expect("fixture Orchard key"))
+            .randomize(alpha);
     let rk = <[u8; 32]>::from(&orchard::primitives::redpallas::VerificationKey::from(
         &randomized,
     ));
@@ -207,20 +209,32 @@ pub(crate) fn synthetic_tree_state(height: u64) -> Vec<u8> {
     .encode_to_vec()
 }
 
+/// Declares the fixture account's external Ironwood signing capability without supplying its seed.
+pub(crate) fn voting_authority(account: &str) -> crate::spend_authority::SharedAuthority {
+    use std::collections::{BTreeSet, HashMap};
+    use zcash_client_backend::data_api::spend_authority::{AccountSpendAuthority, SpendAuthority};
+    let account = zcash_client_sqlite::AccountUuid::from_uuid(
+        uuid::Uuid::parse_str(account).expect("fixture account"),
+    );
+    std::sync::Arc::new(std::sync::RwLock::new((
+        0,
+        SpendAuthority::new(HashMap::from([(
+            account,
+            AccountSpendAuthority::for_pools(BTreeSet::from([zcash_protocol::PoolType::Shielded(
+                zcash_protocol::ShieldedPool::Ironwood,
+            )])),
+        )])),
+    )))
+}
+
 /// [`temp_wallet_db`] plus one UFVK-only account, returning its UUID.
 ///
-/// Two things the voting pipeline needs that an empty wallet cannot give it:
-/// an account to select notes for, and a fully scanned height at or above the
-/// round snapshot. The account is imported view-only from a UFVK derived off a
-/// fixed seed — voting reads through the Orchard viewing key and never spends
-/// here — and its birthday is [`SYNTHETIC_SNAPSHOT_HEIGHT`] + 1, which puts the
-/// wallet's fully scanned height exactly at the snapshot. The account holds no
-/// notes, which is the point: note selection then fails as `NoSpendableNotes`
-/// rather than as "no such account".
+/// The account's birthday puts the fully scanned height at the synthetic snapshot. It holds
+/// no notes, so selection fails as `NoSpendableNotes` rather than as "no such account".
 pub(crate) fn temp_wallet_db_with_account(network_id: u32) -> (tempfile::TempDir, String, String) {
     use prost::Message as _;
     use zcash_client_backend::data_api::{
-        Account as _, AccountBirthday, AccountPurpose, WalletRead as _, WalletWrite,
+        Account as _, AccountBirthday, WalletRead as _, WalletWrite,
     };
 
     let (dir, path) = temp_wallet_db(network_id);
@@ -239,7 +253,7 @@ pub(crate) fn temp_wallet_db_with_account(network_id: u32) -> (tempfile::TempDir
     let birthday = AccountBirthday::from_treestate(treestate, None).expect("birthday");
 
     let account = db
-        .import_account_ufvk("voting", &ufvk, &birthday, AccountPurpose::ViewOnly, None)
+        .import_account_ufvk("voting", &ufvk, &birthday, None, None)
         .expect("import account");
     let account_uuid = account.id().expose_uuid().to_string();
 

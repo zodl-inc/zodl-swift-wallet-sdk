@@ -1199,15 +1199,18 @@ final class LedgerSignSessionFFITests: XCTestCase {
     var dbData: URL!
     var rustBackend: ZcashRustBackendWelding!
     var account: AccountUUID!
+    var spendAuthority: SpendAuthorityProvider!
 
     override func setUp() async throws {
         try await super.setUp()
 
         dbData = try __dataDbURL()
+        spendAuthority = SpendAuthorityProvider()
         rustBackend = ZcashRustBackend.makeForTests(
             dbData: dbData,
             fsBlockDbRoot: Environment.uniqueTestTempDirectory,
-            networkType: .testnet
+            networkType: .testnet,
+            spendAuthority: spendAuthority
         )
 
         let dbInit = try await rustBackend.initDataDb(seed: nil)
@@ -1227,6 +1230,7 @@ final class LedgerSignSessionFFITests: XCTestCase {
         )
         let accounts = try await rustBackend.listAccounts()
         account = try XCTUnwrap(accounts.first?.id)
+        spendAuthority.update(SpendAuthority(accounts: [account: [.transparent, .orchard, .ironwood]]))
     }
 
     override func tearDown() {
@@ -1234,6 +1238,7 @@ final class LedgerSignSessionFFITests: XCTestCase {
         try? FileManager.default.removeItem(at: dbData!)
         rustBackend = nil
         account = nil
+        spendAuthority = nil
     }
 
     private func binding(accountIndex: UInt32 = 0) throws -> LedgerAccountBinding {

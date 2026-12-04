@@ -7,6 +7,7 @@
 //! chain submission, helper delivery, share tracking and recovery planning are
 //! the crate's.
 
+mod authorized_driver;
 pub mod constants;
 pub mod errors;
 pub mod ffi_types;

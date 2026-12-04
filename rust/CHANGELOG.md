@@ -8,6 +8,11 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `FfiAccountSpendAuthority`, `SpendAuthorityHandle`, and `zcashlc_spend_authority_{new,update,free}`.
+- `FfiBalance.watch_only_value` (included in the total) and `uneconomic_value` (excluded from it).
+  `FfiAccountBalance` exposes `unshielded_balance` and the separately allocated
+  `script_balances`/`script_balances_len`; freeing the wallet summary also frees script entries.
+
 - `zcashlc_ohttp_configure(const FfiOhttpNetworkConfigV1 *mainnet, const FfiOhttpNetworkConfigV1 *testnet)`
   installs the OHTTP configuration of both networks, replacing the one installed before.
   `FfiOhttpNetworkConfigV1` holds a network's gateway host, relay URL, keys DNS name and signing key
@@ -621,6 +626,22 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `zcashlc_get_wallet_summary`, transparent balance queries, transfer/send-max/shielding proposals,
+  and proposal-to-transaction/PCZT creation take a caller-supplied authority array and length.
+  No account or pool is authorized by default. Derived-pool authority does not authorize
+  standalone transparent keys or scripts.
+- Migration operations that query or advance a run take the authority array and length as their
+  first two arguments and require Orchard authority. Cancellation and residual unlocking retain
+  their existing signatures.
+- `zcashlc_slipstream_wallet_summary` and `zcashlc_voting_session_open` take a live
+  `SpendAuthorityHandle`. Authority updates invalidate cached Slipstream summaries and existing
+  voting sessions. Voting requires Ironwood authority; cancelled sessions may still be freed.
+- `zcashlc_ledger_sign_session_new` takes a live `SpendAuthorityHandle` and checks the account's
+  declared authority for each input pool. Authority updates invalidate existing signing sessions;
+  freeing them remains possible.
+- The `purpose` argument of `zcashlc_import_account_ufvk` is deprecated and ignored. Derivation
+  metadata is retained independently of spending authority.
+
 - `zcashlc_ohttp_encapsulate` pads each request to a fixed size bucket (`zodl-ohttp-client` 1.0,
   from crates.io). A `SendTransaction` is padded to 16 KiB, or to 32 KiB and then multiples of
   32 KiB when larger. Every other request is padded to the next multiple of 4 KiB.
@@ -1148,6 +1169,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Wallet-summary reads use noncreating read-only connections, including Slipstream's detached
+  refresh worker, recovery balances, and post-recovery hold checks. A direct or uncached summary
+  of a missing wallet returns the existing error result instead of creating an empty database.
 - `zcashlc_voting_session_open` with a null `TorRuntime` and `is_custom_server` false opens an
   OHTTP session when the round's chain or PIR endpoints include `svote.zcashlabs.com`,
   `207-180-214-226.sslip.io`, `vote.atlasstaking.com`, `zvote.polkachu.com`,

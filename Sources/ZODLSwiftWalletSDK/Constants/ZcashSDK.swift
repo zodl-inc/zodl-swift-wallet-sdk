@@ -328,7 +328,8 @@ public enum ZcashSDKRegtestConstants: NetworkConstants {
     public static let defaultDbNamePrefix = "ZcashSdk_regtest_"
 }
 
-/// Used when importing an account `importAccount(..., purpose: AccountPurpose)`
+/// A legacy import hint. Neither case grants authority or changes stored derivation metadata.
+@available(*, deprecated, message: "Account purpose is ignored. Declare signing capabilities through SpendAuthorityProvider.")
 public enum AccountPurpose: UInt32, Equatable {
     case spending = 0
     case viewOnly

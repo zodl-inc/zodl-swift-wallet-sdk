@@ -23,6 +23,7 @@ use zcash_client_backend::{
     data_api::{
         InputSource, MaxSpendMode, WalletRead, WalletWrite,
         error::Error as DataApiError,
+        spend_authority::SpendAuthority,
         wallet::{
             ConfirmationsPolicy,
             input_selection::{GreedyInputSelectorError, LockedInputPolicy},
@@ -86,6 +87,7 @@ pub(crate) fn propose<DbT, P>(
     account: <DbT as InputSource>::AccountId,
     request: SendMaxRequest,
     context: &'static str,
+    authority: &SpendAuthority<<DbT as InputSource>::AccountId>,
 ) -> Result<SendMaxProposal<<DbT as InputSource>::NoteRef>, ClassifiedError>
 where
     DbT: WalletWrite + InputSource<Error = <DbT as WalletRead>::Error>,
@@ -105,6 +107,7 @@ where
         request.confirmations_policy,
         &LockedInputPolicy::Exclude,
         None,
+        authority,
     )
     .map_err(|e| {
         debug!("{context} failed: {e}");

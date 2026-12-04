@@ -21,6 +21,11 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
     private let stateSubject = CurrentValueSubject<SynchronizerState, Never>(.zero)
     public var stateStream: AnyPublisher<SynchronizerState, Never> { stateSubject.eraseToAnyPublisher() }
     public private(set) var latestState: SynchronizerState = .zero
+    // Keep status transitions and authority refreshes ordered across suspended database reads.
+    private let stateUpdates = LifecycleQueue()
+    let balanceReadGate = BalanceReadGate()
+    private let authorityObservation = SpendAuthorityObservation()
+    private var stateAuthorityRevision: UInt64?
 
     private let eventSubject = PassthroughSubject<SynchronizerEvent, Never>()
     public var eventStream: AnyPublisher<SynchronizerEvent, Never> { eventSubject.eraseToAnyPublisher() }
@@ -154,6 +159,9 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
         Task(priority: .high) { [weak self] in
             await self?.subscribeToProcessorEvents(blockProcessor)
         }
+        authorityObservation.observe(initializer.spendAuthority) { [weak self] in
+            await self?.refreshAuthorityBalances()
+        }
     }
 
     deinit {
@@ -164,9 +172,13 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
     }
 
     func updateStatus(_ newValue: InternalSyncStatus, updateExternalStatus: Bool = true) async {
-        let oldValue = await underlyingStatus.update(newValue)
-        logger.info("Synchronizer's status updated from \(oldValue) to \(newValue)")
-        await notify(oldStatus: oldValue, newStatus: newValue, updateExternalStatus: updateExternalStatus)
+        await stateUpdates.enqueue { [weak self] in
+            guard let self else { return }
+            let oldValue = await self.underlyingStatus.update(newValue)
+            self.logger.info("Synchronizer's status updated from \(oldValue) to \(newValue)")
+            guard oldValue != newValue else { return }
+            await self.notifySerialized(oldStatus: oldValue, newStatus: newValue, updateExternalStatus: updateExternalStatus)
+        }.value
     }
 
     func throwIfUnprepared() throws {
@@ -960,6 +972,9 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
                 return
             }
 
+            let balanceSuspension = balanceReadGate.suspend()
+            // Every admitted refresh finishes before the processor can delete wallet files.
+            await stateUpdates.enqueue {}.value
             let healthTransition = OSAllocatedUnfairLock<UUID?>(initialState: nil)
             let context = AfterSyncHooksManager.WipeContext(
                 prewipe: { [weak self] in
@@ -974,6 +989,7 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
                         await self?.submitPlanStore.wipe()
                     }
                     await self?.updateStatus(.unprepared)
+                    balanceSuspension.resume()
                     if let self, let transition = healthTransition.withLock({ $0 }) {
                         self.healthOwner.settle(transition: transition, endpoint: self.initializer.endpoint)
                     }
@@ -988,6 +1004,8 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
             do {
                 try await blockProcessor.wipe(context: context)
             } catch {
+                balanceSuspension.resume()
+                await refreshAuthorityBalances()
                 if let transition = healthTransition.withLock({ $0 }) {
                     healthOwner.settle(transition: transition, endpoint: initializer.endpoint)
                 }
@@ -2089,7 +2107,7 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
 
     // MARK: notify state
 
-    private func snapshotState(status: InternalSyncStatus) async -> SynchronizerState {
+    private func snapshotState(status: InternalSyncStatus, authorityRevision: UInt64) async -> SynchronizerState {
         let provider = initializer.rustBackend as? LocalBalanceProviding
         let summaries = try? await provider?.getWalletSummaryWithLocalBalances()
         let fallbackSummary: WalletSummary?
@@ -2098,10 +2116,14 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
         } else {
             fallbackSummary = nil
         }
+        let fallbackVisible = stateAuthorityRevision == authorityRevision
+            ? latestState.accountsBalances : latestState.accountsBalances.mapValues { $0.asWatchOnly() }
+        let fallbackLocal = stateAuthorityRevision == authorityRevision
+            ? latestState.localAccountsBalances : latestState.localAccountsBalances.mapValues { $0.asWatchOnly() }
         let visibleBalances = summaries?.summary?.accountBalances
             ?? fallbackSummary?.accountBalances
-            ?? latestState.accountsBalances
-        let localBalances = summaries?.localBalances ?? latestState.localAccountsBalances
+            ?? fallbackVisible
+        let localBalances = summaries?.localBalances ?? fallbackLocal
         return await SynchronizerState(
             syncSessionID: syncSession.value,
             accountsBalances: visibleBalances,
@@ -2112,11 +2134,18 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
         )
     }
 
-    private func notify(oldStatus: InternalSyncStatus, newStatus: InternalSyncStatus, updateExternalStatus: Bool = true) async {
-        guard oldStatus != newStatus else { return }
+    func refreshAuthorityBalances() async {
+        guard balanceReadGate.isOpen else { return }
+        await stateUpdates.enqueue { [weak self] in
+            guard let self else { return }
+            guard self.balanceReadGate.isOpen else { return }
+            let currentStatus = await self.status
+            guard currentStatus.isPrepared else { return }
+            await self.publishSnapshot(status: currentStatus, updateExternalStatus: true)
+        }.value
+    }
 
-        let newState: SynchronizerState
-
+    private func notifySerialized(oldStatus: InternalSyncStatus, newStatus: InternalSyncStatus, updateExternalStatus: Bool) async {
         // When the wipe happens status is switched to `unprepared`. And we expect that everything is deleted. All the databases including data DB.
         // When new snapshot is created balance is checked. And when balance is checked and data DB doesn't exist then rust initialise new database.
         // So it's necessary to not create new snapshot after status is switched to `unprepared` otherwise data DB exists after wipe
@@ -2126,24 +2155,43 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
             let nextSessionID = await self.syncSession.update(.nullID)
 
             nextState.syncSessionID = nextSessionID
-            newState = nextState
+            latestState = nextState
+            stateAuthorityRevision = initializer.spendAuthority.revision
+            if updateExternalStatus {
+                updateStateStream(with: nextState, authorityRevision: initializer.spendAuthority.revision)
+            }
         } else {
             if SessionTicker.live.isNewSyncSession(oldStatus, newStatus) {
                 await self.syncSession.newSession(with: self.syncSessionIDGenerator)
             }
-            newState = await snapshotState(status: newStatus)
-        }
-
-        latestState = newState
-
-        if updateExternalStatus {
-            updateStateStream(with: latestState)
+            await publishSnapshot(status: newStatus, updateExternalStatus: updateExternalStatus)
         }
     }
 
-    private func updateStateStream(with newState: SynchronizerState) {
+    private func publishSnapshot(status: InternalSyncStatus, updateExternalStatus: Bool) async {
+        let generation = balanceReadGate.generation
+        while balanceReadGate.allows(generation) {
+            let revision = initializer.spendAuthority.revision
+            let newState = await snapshotState(status: status, authorityRevision: revision)
+            guard balanceReadGate.allows(generation) else { return }
+            guard revision == initializer.spendAuthority.revision else { continue }
+            guard await self.status != .unprepared else { return }
+            guard revision == initializer.spendAuthority.revision else { continue }
+            latestState = newState
+            stateAuthorityRevision = revision
+            if updateExternalStatus {
+                updateStateStream(with: newState, authorityRevision: revision)
+            }
+            return
+        }
+    }
+
+    private func updateStateStream(with newState: SynchronizerState, authorityRevision: UInt64) {
         streamsUpdateQueue.async { [weak self] in
-            self?.stateSubject.send(newState)
+            guard let self else { return }
+            guard newState.internalSyncStatus == .unprepared
+                    || self.initializer.spendAuthority.revision == authorityRevision else { return }
+            self.stateSubject.send(newState)
         }
     }
 

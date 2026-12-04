@@ -6,8 +6,45 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 # Unreleased
 
+## Added
+
+- `SpendAuthority`, `SpendingPool`, and `SpendAuthorityProvider` describe application-held signing
+  capabilities without passing secrets. `Initializer.spendAuthority` exposes the provider supplied
+  through its new `spendAuthority:` parameter. `SlipstreamEngine` and `VotingRustBackend` also
+  accept `spendAuthority:` when constructed separately.
+  Provider updates refresh both synchronizers' published balances even while stopped.
+- `PoolBalance.watchOnlyValue`, `PoolBalance.uneconomicValue`,
+  `AccountBalance.unshieldedBalance`, `AccountBalance.scriptBalances`,
+  `AccountBalance.watchOnlyValue`, and `AccountBalance.total()`.
+
+## Changed
+
+- Balance and proposal operations use application-declared `SpendAuthority`. The default grants
+  nothing: configure `Initializer(spendAuthority:)` with the pools the application's software or
+  external signer can sign for. Account creation, viewing keys, and derivation metadata no longer
+  imply spending authority. Existing `AccountPurpose` import hints are deprecated and ignored;
+  derivation metadata is retained for both values. See `docs/SPEND_AUTHORITY.md`.
+- `createProposedTransactions` and `createPCZTFromProposal` check the current declaration for a
+  saved proposal's account and actual input pools, even with an explicit spending key.
+  Revoking a required input pool rejects creation; unrelated account or pool changes and
+  output-only pools do not invalidate the proposal. This is additional SDK policy.
+- Account-scoped migration operations require declared Orchard authority, except cancellation and residual
+  unlocking. Voting requires declared Ironwood authority: supply the wallet's provider through
+  `VotingRustBackend(spendAuthority:)`. Updating it invalidates existing voting sessions, which
+  must be reopened.
+- Ledger signing checks declared authority for each input pool. Updating the provider invalidates
+  existing Ledger signing sessions; recreate them before continuing.
+- `PoolBalance.total()` includes watch-only value and excludes uneconomic value.
+  `AccountBalance.shieldedTotal()` remains shielded-only; standalone script balances are separate
+  from `unshielded`. Slipstream's aggregate recovery balance remains watch-only until its complete
+  pool and authority breakdown is available.
+
 ## Fixed
 
+- Authority-triggered balance refreshes cannot recreate wallet files during `Synchronizer.wipe()`.
+  Both synchronizers drain admitted reads before deletion and block new refreshes until unprepared.
+  `SlipstreamSynchronizer` also becomes unprepared if file deletion fails after its engine closes;
+  call `prepare()` before using that closed wallet again.
 - Transaction resubmission no longer resends ZIP 318 migration transactions (preparations and
   transfers into the wallet's own account). Only the migration broadcaster sends them, over the
   migration's own Tor choice. Before, a migration transaction that stayed unmined could be resent

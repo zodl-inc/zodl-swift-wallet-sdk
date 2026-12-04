@@ -12,8 +12,69 @@
 //! connection without the SQLite array module the wallet's queries bind list parameters
 //! through.
 
+use zcash_client_sqlite::AccountUuid;
 use zcash_client_sqlite::{WalletDb, util::SystemClock};
+use zcash_protocol::{PoolType, ShieldedPool};
 use zcash_voting::{VotingError, WalletDbOpener};
+
+use crate::spend_authority::SharedAuthority;
+
+/// Checks application authority before every stage, including stages of cached pipelines.
+#[derive(Clone, Debug)]
+pub(super) struct AuthorizedVotingWalletOpener {
+    opener: SdkWalletDbOpener,
+    account: AccountUuid,
+    authority: SharedAuthority,
+    revision: u64,
+}
+
+impl AuthorizedVotingWalletOpener {
+    pub(super) fn new(
+        opener: SdkWalletDbOpener,
+        account: AccountUuid,
+        authority: SharedAuthority,
+    ) -> Result<Self, VotingError> {
+        let revision = authority.read().unwrap_or_else(|e| e.into_inner()).0;
+        let opener = Self {
+            opener,
+            account,
+            authority,
+            revision,
+        };
+        opener.require_authority()?;
+        Ok(opener)
+    }
+
+    pub(super) fn require_authority(&self) -> Result<(), VotingError> {
+        let state = self.authority.read().unwrap_or_else(|e| e.into_inner());
+        if state.0 != self.revision {
+            return Err(storage(
+                "Spend authority changed; reopen the voting session",
+            ));
+        }
+        if !state
+            .1
+            .authorizes_account_pool(&self.account, PoolType::Shielded(ShieldedPool::Ironwood))
+        {
+            return Err(storage("Ironwood signing authority is required for voting"));
+        }
+        Ok(())
+    }
+}
+
+impl WalletDbOpener for AuthorizedVotingWalletOpener {
+    type Conn = rusqlite::Connection;
+    type Params = crate::NetworkParams;
+    type Clock = SystemClock;
+    type Rng = crate::SystemRng;
+
+    fn open_for_read(
+        &self,
+    ) -> Result<WalletDb<Self::Conn, Self::Params, Self::Clock, Self::Rng>, VotingError> {
+        self.require_authority()?;
+        self.opener.open_for_read()
+    }
+}
 
 /// Opens the host wallet database for the voting crate's pipeline stages.
 ///
@@ -101,7 +162,59 @@ fn storage(message: impl Into<String>) -> VotingError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{
+        collections::{BTreeSet, HashMap},
+        sync::{Arc, RwLock},
+    };
+    use zcash_client_backend::data_api::spend_authority::{AccountSpendAuthority, SpendAuthority};
     use zcash_protocol::consensus::{NetworkType, Parameters};
+
+    fn declared_authority(account: AccountUuid, pool: ShieldedPool) -> SharedAuthority {
+        Arc::new(RwLock::new((
+            0,
+            SpendAuthority::new(HashMap::from([(
+                account,
+                AccountSpendAuthority::for_pools(BTreeSet::from([PoolType::Shielded(pool)])),
+            )])),
+        )))
+    }
+
+    #[test]
+    fn voting_requires_declared_ironwood_for_the_exact_account() {
+        let account = AccountUuid::from_uuid(uuid::Uuid::from_bytes([3; 16]));
+        let opener = SdkWalletDbOpener::new("unused-wallet.db", crate::NETWORK_ID_TESTNET);
+        let empty = Arc::new(RwLock::new((0, SpendAuthority::none())));
+        assert!(AuthorizedVotingWalletOpener::new(opener.clone(), account, empty).is_err());
+        let orchard = declared_authority(account, ShieldedPool::Orchard);
+        assert!(AuthorizedVotingWalletOpener::new(opener.clone(), account, orchard).is_err());
+        let other_account = AccountUuid::from_uuid(uuid::Uuid::from_bytes([4; 16]));
+        let other = declared_authority(other_account, ShieldedPool::Ironwood);
+        assert!(AuthorizedVotingWalletOpener::new(opener, account, other).is_err());
+    }
+
+    #[test]
+    fn external_signing_declaration_needs_no_secret_and_revocation_invalidates_cached_opener() {
+        let account = AccountUuid::from_uuid(uuid::Uuid::from_bytes([5; 16]));
+        let authority = declared_authority(account, ShieldedPool::Ironwood);
+        let opener = AuthorizedVotingWalletOpener::new(
+            SdkWalletDbOpener::new("unused-wallet.db", crate::NETWORK_ID_TESTNET),
+            account,
+            Arc::clone(&authority),
+        )
+        .unwrap();
+        assert!(opener.require_authority().is_ok());
+        {
+            let mut state = authority.write().unwrap();
+            state.0 += 1;
+            state.1 = SpendAuthority::none();
+        }
+        assert!(opener.require_authority().is_err());
+        let err = match opener.open_for_read() {
+            Ok(_) => panic!("Revoked authority must fail before opening the wallet"),
+            Err(err) => err,
+        };
+        assert!(err.to_string().contains("Spend authority changed"));
+    }
 
     #[test]
     fn opens_initialized_wallet_database() {

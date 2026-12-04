@@ -44,6 +44,7 @@ class TestCoordinator {
     var service: DarksideWalletService
     var databases: TemporaryTestDatabases
     let network: ZcashNetwork
+    let spendAuthority = SpendAuthorityProvider()
 
     static let defaultEndpoint = LightWalletEndpoint(
         address: Constants.address,
@@ -81,7 +82,8 @@ class TestCoordinator {
             alias: alias,
             loggingPolicy: .default(.debug),
             isTorEnabled: false,
-            isExchangeRateEnabled: false
+            isExchangeRateEnabled: false,
+            spendAuthority: spendAuthority
         )
 
         let derivationTool = DerivationTool(networkType: network.networkType)
@@ -113,7 +115,16 @@ class TestCoordinator {
     }
 
     func prepare(seed: [UInt8]) async throws -> Initializer.InitializationResult {
-        return try await synchronizer.prepare(with: seed, walletBirthday: self.birthday, name: "", keySource: nil)
+        let result = try await synchronizer.prepare(with: seed, walletBirthday: self.birthday, name: "", keySource: nil)
+        if case .success = result {
+            let accounts = try await synchronizer.listAccounts()
+            if accounts.count == 1, let account = accounts.first {
+                spendAuthority.update(SpendAuthority(accounts: [
+                    account.id: [.transparent, .sapling, .orchard, .ironwood]
+                ]))
+            }
+        }
+        return result
     }
 
     func stop() async throws {

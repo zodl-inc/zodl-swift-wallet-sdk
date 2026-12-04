@@ -147,6 +147,9 @@ public class Initializer {
     let logger: Logger
     let rustBackend: ZcashRustBackendWelding
 
+    /// Application-declared signing capabilities shared by synchronization, proposals, and migration.
+    public let spendAuthority: SpendAuthorityProvider
+
     /// The effective birthday of the wallet based on the height provided when initializing and the checkpoints available on this SDK.
     ///
     /// This contains valid value only after `initialize` function is called.
@@ -183,6 +186,7 @@ public class Initializer {
     ///  - outputParamsURL: location of the output parameters
     ///  - loggingPolicy: the `LoggingPolicy` for the logger
     ///  - enableBackendTracing: this enables tracing for super detailed debugging. it will slow down everything 10 or 100x.
+    ///  - spendAuthority: the application's signing capabilities; the default grants no authority.
     convenience public init(
         cacheDbURL: URL?,
         fsBlockDbRoot: URL,
@@ -197,7 +201,8 @@ public class Initializer {
         alias: ZcashSynchronizerAlias = .default,
         loggingPolicy: LoggingPolicy = .default(.debug),
         isTorEnabled: Bool,
-        isExchangeRateEnabled: Bool
+        isExchangeRateEnabled: Bool,
+        spendAuthority: SpendAuthorityProvider = SpendAuthorityProvider()
     ) {
         let container = DIContainer()
 
@@ -218,7 +223,8 @@ public class Initializer {
             alias: alias,
             loggingPolicy: loggingPolicy,
             isTorEnabled: isTorEnabled,
-            isExchangeRateEnabled: isExchangeRateEnabled
+            isExchangeRateEnabled: isExchangeRateEnabled,
+            spendAuthority: spendAuthority
         )
 
         self.init(
@@ -252,7 +258,8 @@ public class Initializer {
         alias: ZcashSynchronizerAlias = .default,
         loggingPolicy: LoggingPolicy = .default(.debug),
         isTorEnabled: Bool,
-        isExchangeRateEnabled: Bool
+        isExchangeRateEnabled: Bool,
+        spendAuthority: SpendAuthorityProvider = SpendAuthorityProvider()
     ) {
         // It's not possible to fail from constructor. Technically it's possible but it can be pain for the client apps to handle errors thrown
         // from constructor. So `parsingError` is just stored in initializer and `SDKSynchronizer.prepare()` throw this error if it exists.
@@ -271,7 +278,8 @@ public class Initializer {
             alias: alias,
             loggingPolicy: loggingPolicy,
             isTorEnabled: isTorEnabled,
-            isExchangeRateEnabled: isExchangeRateEnabled
+            isExchangeRateEnabled: isExchangeRateEnabled,
+            spendAuthority: spendAuthority
         )
 
         self.init(
@@ -305,6 +313,7 @@ public class Initializer {
         self.container = container
         self.cacheDbURL = cacheDbURL
         self.rustBackend = container.resolve(ZcashRustBackendWelding.self)
+        self.spendAuthority = container.resolve(SpendAuthorityProvider.self)
         self.fsBlockDbRoot = urls.fsBlockDbRoot
         self.generalStorageURL = urls.generalStorageURL
         self.dataDbURL = urls.dataDbURL
@@ -340,7 +349,8 @@ public class Initializer {
         alias: ZcashSynchronizerAlias,
         loggingPolicy: LoggingPolicy = .default(.debug),
         isTorEnabled: Bool,
-        isExchangeRateEnabled: Bool
+        isExchangeRateEnabled: Bool,
+        spendAuthority: SpendAuthorityProvider = SpendAuthorityProvider()
     ) -> (URLs, ZcashError?) {
         let urls = URLs(
             fsBlockDbRoot: fsBlockDbRoot,
@@ -383,7 +393,8 @@ public class Initializer {
             loggingPolicy: loggingPolicy,
             isTorEnabled: isTorEnabled,
             isExchangeRateEnabled: isExchangeRateEnabled,
-            regtestActivationHeights: network.customActivationHeights
+            regtestActivationHeights: network.customActivationHeights,
+            spendAuthority: spendAuthority
         )
 
         return (updatedURLs, parsingError)

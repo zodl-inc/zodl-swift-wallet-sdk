@@ -18,6 +18,7 @@ use zcash_address::{ToAddress, ZcashAddress, unified, unified::Encoding as _};
 use zcash_client_backend::{
     data_api::{
         Account as _, InputSource, MaxSpendMode, WalletRead, WalletWrite,
+        spend_authority::SpendAuthority,
         wallet::{
             ConfirmationsPolicy, input_selection::LockedInputPolicy, propose_send_max_transfer,
         },
@@ -50,6 +51,7 @@ pub(crate) fn propose_orchard_to_ironwood<DbT, P>(
     db_data: &mut DbT,
     network: &P,
     account: <DbT as WalletRead>::AccountId,
+    authority: &SpendAuthority<<DbT as WalletRead>::AccountId>,
 ) -> anyhow::Result<MigrationProposal<<DbT as InputSource>::NoteRef>>
 where
     DbT: WalletWrite
@@ -113,6 +115,7 @@ where
         confirmations_policy,
         &locked_input_policy,
         lock_inputs,
+        authority,
     )
     .map_err(|e| anyhow!("Error creating the migration proposal: {}", e))
 }

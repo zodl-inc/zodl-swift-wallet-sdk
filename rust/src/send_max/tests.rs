@@ -7,12 +7,13 @@
 //! (with the `orchard` feature enabled every unified address has one), so that category, and the
 //! alternative forms the others can take, are covered with constructed errors.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::convert::Infallible;
 
 use transparent::address::TransparentAddress;
 use zcash_client_backend::data_api::{
     Account as _,
+    spend_authority::AccountSpendAuthority,
     testing::{AddressType, FakeCompactOutput, TestBuilder, TestState},
 };
 use zcash_client_sqlite::{
@@ -64,7 +65,13 @@ fn unscanned_wallet() -> TestWallet {
 }
 
 fn orchard_fvk(st: &TestWallet) -> orchard::keys::FullViewingKey {
-    orchard::keys::FullViewingKey::from(st.test_account().unwrap().usk().orchard())
+    orchard::keys::FullViewingKey::from(
+        st.test_account()
+            .unwrap()
+            .usk()
+            .orchard()
+            .expect("fixture Orchard key"),
+    )
 }
 
 /// Mines `count` empty blocks.
@@ -111,6 +118,77 @@ fn wallet_with_orchard_notes(values: &[u64]) -> TestWallet {
 /// A wallet whose only funds are one spendable Orchard note of [`NOTE_VALUE`].
 fn funded_wallet() -> TestWallet {
     wallet_with_orchard_notes(&[NOTE_VALUE])
+}
+
+#[test]
+fn watch_only_funds_are_visible_but_never_selected_without_declared_authority() {
+    let mut st = funded_wallet();
+    let account = st.test_account().unwrap().id();
+    let authority = SpendAuthority::none();
+    let summary = st
+        .wallet()
+        .get_wallet_summary(ConfirmationsPolicy::default(), &authority)
+        .unwrap()
+        .unwrap();
+    let balance = &summary.account_balances()[&account];
+    assert_eq!(
+        balance.watch_only_value(),
+        Zatoshis::const_from_u64(NOTE_VALUE)
+    );
+    assert_eq!(balance.spendable_value(), Zatoshis::ZERO);
+    assert_eq!(balance.total(), Zatoshis::const_from_u64(NOTE_VALUE));
+    let network = *st.network();
+    let request = user_send_max(external_recipient(&st), None);
+    assert!(
+        propose(
+            st.wallet_mut(),
+            &network,
+            account,
+            request,
+            CONTEXT,
+            &authority
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn explicit_pool_authority_can_be_revoked_without_supplying_a_spending_key() {
+    let mut st = funded_wallet();
+    let account = st.test_account().unwrap().id();
+    let authority = SpendAuthority::new(HashMap::from([(
+        account,
+        AccountSpendAuthority::for_pools(BTreeSet::from([zcash_protocol::PoolType::Shielded(
+            ShieldedPool::Orchard,
+        )])),
+    )]));
+    let network = *st.network();
+    let request = user_send_max(external_recipient(&st), None);
+    assert!(
+        propose(
+            st.wallet_mut(),
+            &network,
+            account,
+            request,
+            CONTEXT,
+            &authority
+        )
+        .is_ok()
+    );
+    let revoked = SpendAuthority::none();
+    let summary = st
+        .wallet()
+        .get_wallet_summary(ConfirmationsPolicy::default(), &revoked)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        summary.account_balances()[&account].spendable_value(),
+        Zatoshis::ZERO
+    );
+    assert_eq!(
+        summary.account_balances()[&account].watch_only_value(),
+        Zatoshis::const_from_u64(NOTE_VALUE)
+    );
 }
 
 /// The transparent receiver of an account outside the test wallet.
@@ -160,7 +238,15 @@ fn propose_max(
 ) -> Result<TestProposal, ClassifiedError> {
     let account = st.test_account().unwrap().id();
     let network = *st.network();
-    propose(st.wallet_mut(), &network, account, request, CONTEXT)
+    let authority = st.full_spend_authority();
+    propose(
+        st.wallet_mut(),
+        &network,
+        account,
+        request,
+        CONTEXT,
+        &authority,
+    )
 }
 
 /// The classification of a send-max the wallet refuses.

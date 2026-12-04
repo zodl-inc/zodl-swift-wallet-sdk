@@ -18,8 +18,10 @@ enum Dependencies {
         loggingPolicy: Initializer.LoggingPolicy = .default(.debug),
         isTorEnabled: Bool,
         isExchangeRateEnabled: Bool,
-        regtestActivationHeights: NetworkActivationHeights? = nil
+        regtestActivationHeights: NetworkActivationHeights? = nil,
+        spendAuthority: SpendAuthorityProvider = SpendAuthorityProvider()
     ) {
+        container.register(type: SpendAuthorityProvider.self, isSingleton: true) { _ in spendAuthority }
         container.register(type: LightWalletEndpoint.self, isSingleton: true) { _ in endpoint }
 
         container.register(type: SDKFlags.self, isSingleton: true) { _ in
@@ -49,7 +51,8 @@ enum Dependencies {
                 outputParamsPath: urls.outputParamsURL,
                 networkType: networkType,
                 logLevel: rustLogging,
-                sdkFlags: sdkFlags
+                sdkFlags: sdkFlags,
+                spendAuthority: spendAuthority
             )
         }
 

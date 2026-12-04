@@ -32,15 +32,18 @@ final class MigrationFFITests: XCTestCase {
     var rustBackend: ZcashRustBackendWelding!
     var account: AccountUUID!
     var usk: UnifiedSpendingKey!
+    var spendAuthority: SpendAuthorityProvider!
 
     override func setUp() async throws {
         try await super.setUp()
 
         dbData = try __dataDbURL()
+        spendAuthority = SpendAuthorityProvider()
         rustBackend = ZcashRustBackend.makeForTests(
             dbData: dbData,
             fsBlockDbRoot: Environment.uniqueTestTempDirectory,
-            networkType: .testnet
+            networkType: .testnet,
+            spendAuthority: spendAuthority
         )
 
         let dbInit = try await rustBackend.initDataDb(seed: nil)
@@ -65,6 +68,7 @@ final class MigrationFFITests: XCTestCase {
         )
         let accounts = try await rustBackend.listAccounts()
         account = try XCTUnwrap(accounts.first?.id)
+        spendAuthority.update(SpendAuthority(accounts: [account: [.orchard, .ironwood]]))
     }
 
     override func tearDown() {
@@ -73,9 +77,22 @@ final class MigrationFFITests: XCTestCase {
         rustBackend = nil
         account = nil
         usk = nil
+        spendAuthority = nil
     }
 
     // MARK: - Empty-DB state machine
+
+    func testRevokedAuthorityRefusesMigrationButAllowsCancellationAndResidualUnlocking() async throws {
+        spendAuthority.update(.none)
+        do {
+            _ = try await rustBackend.migrationProgress(for: account)
+            XCTFail("Migration must require the caller's Orchard authority.")
+        } catch let error as ZcashError {
+            XCTAssertEqual(error.code, .rustMigrationProgress)
+        }
+        try await rustBackend.migrationCancelRun(for: account)
+        _ = try await rustBackend.unlockMigrationResidual(accountUUID: account)
+    }
 
     /// A fresh wallet has no committed run at all, so there is nothing to advance: `nil`, not the
     /// terminal `.complete` case (which is reserved for a run that WAS stored).
@@ -323,6 +340,7 @@ final class MigrationFFITests: XCTestCase {
         )
         let accounts = try await backend.listAccounts()
         let account = try XCTUnwrap(accounts.first?.id)
+        backend.spendAuthority.update(SpendAuthority(accounts: [account: [.orchard, .ironwood]]))
         return PreActivationWallet(backend: backend, bypass: bypass, account: account, usk: usk)
     }
 
@@ -1787,6 +1805,7 @@ final class MigrationFFITests: XCTestCase {
         let storageDirectory = try makeUniqueStorageDirectory()
         defer { try? FileManager.default.removeItem(at: storageDirectory) }
 
+        let authority = SpendAuthorityProvider()
         func makeConfig(accountUUID: AccountUUID) -> OrchardMigration.Config {
             OrchardMigration.Config(
                 dataDbURL: storageDirectory.appendingPathComponent("data.db"),
@@ -1799,7 +1818,8 @@ final class MigrationFFITests: XCTestCase {
                 generalStorageURL: storageDirectory,
                 upgradeGateBypass: MigrationUpgradeGateBypass(),
                 submissionHeight: { _ in 4_000_000 },
-                loggingPolicy: .noLogging
+                loggingPolicy: .noLogging,
+                spendAuthority: authority
             )
         }
 
@@ -1829,6 +1849,7 @@ final class MigrationFFITests: XCTestCase {
         )
         let accounts = try await initBackend.listAccounts()
         let accountUUID = try XCTUnwrap(accounts.first?.id)
+        authority.update(SpendAuthority(accounts: [accountUUID: [.orchard, .ironwood]]))
 
         let migration = OrchardMigration(config: makeConfig(accountUUID: accountUUID))
 

@@ -2955,6 +2955,8 @@ fn drive_advance(
 /// See [`open`]. Free the returned pointer with [`zcashlc_free_migration_advance_step`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn zcashlc_migration_advance_step(
+    authority: *const crate::spend_authority::FfiAccountSpendAuthority,
+    authority_len: usize,
     db_data: *const u8,
     db_data_len: usize,
     account_uuid_bytes: *const u8,
@@ -2963,6 +2965,9 @@ pub unsafe extern "C" fn zcashlc_migration_advance_step(
     upgrade_gate_bypass: bool,
 ) -> *mut FfiMigrationAdvanceStep {
     let res = catch_panic(|| {
+        unsafe {
+            crate::spend_authority::require_orchard(authority, authority_len, account_uuid_bytes)?
+        };
         let mut ctx = unsafe {
             open(
                 system_rng(),
@@ -3106,12 +3111,17 @@ pub unsafe extern "C" fn zcashlc_migration_advance_step(
 /// See [`open`]. Free the returned pointer with [`zcashlc_free_migration_progress`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn zcashlc_migration_progress(
+    authority: *const crate::spend_authority::FfiAccountSpendAuthority,
+    authority_len: usize,
     db_data: *const u8,
     db_data_len: usize,
     account_uuid_bytes: *const u8,
     network_id: u32,
 ) -> *mut FfiMigrationProgress {
     let res = catch_panic(|| {
+        unsafe {
+            crate::spend_authority::require_orchard(authority, authority_len, account_uuid_bytes)?
+        };
         let mut ctx = unsafe {
             open_read(
                 system_rng(),
@@ -3188,12 +3198,17 @@ pub unsafe extern "C" fn zcashlc_migration_progress(
 /// See [`open`]. Free the returned pointer with [`zcashlc_free_migration_sync_wakeups`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn zcashlc_migration_sync_wakeups(
+    authority: *const crate::spend_authority::FfiAccountSpendAuthority,
+    authority_len: usize,
     db_data: *const u8,
     db_data_len: usize,
     account_uuid_bytes: *const u8,
     network_id: u32,
 ) -> *mut FfiMigrationSyncWakeups {
     let res = catch_panic(|| {
+        unsafe {
+            crate::spend_authority::require_orchard(authority, authority_len, account_uuid_bytes)?
+        };
         let empty = || {
             Box::into_raw(Box::new(FfiMigrationSyncWakeups {
                 rows: ptr::null_mut(),
@@ -3492,12 +3507,17 @@ fn encode_transaction_status(
 /// See [`open`]. Free the returned pointer with [`zcashlc_free_migration_transaction_statuses`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn zcashlc_migration_transaction_statuses(
+    authority: *const crate::spend_authority::FfiAccountSpendAuthority,
+    authority_len: usize,
     db_data: *const u8,
     db_data_len: usize,
     account_uuid_bytes: *const u8,
     network_id: u32,
 ) -> *mut FfiMigrationTransactionStatuses {
     let res = catch_panic(|| {
+        unsafe {
+            crate::spend_authority::require_orchard(authority, authority_len, account_uuid_bytes)?
+        };
         let mut ctx = unsafe {
             open_read(
                 system_rng(),
@@ -3549,12 +3569,17 @@ pub unsafe extern "C" fn zcashlc_migration_transaction_statuses(
 /// See [`open`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn zcashlc_migration_is_note_split_needed(
+    authority: *const crate::spend_authority::FfiAccountSpendAuthority,
+    authority_len: usize,
     db_data: *const u8,
     db_data_len: usize,
     account_uuid_bytes: *const u8,
     network_id: u32,
 ) -> bool {
     let res = catch_panic(|| {
+        unsafe {
+            crate::spend_authority::require_orchard(authority, authority_len, account_uuid_bytes)?
+        };
         let mut ctx = unsafe {
             open(
                 system_rng(),
@@ -3602,6 +3627,8 @@ pub unsafe extern "C" fn zcashlc_migration_is_note_split_needed(
 /// See [`open`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn zcashlc_migration_has_overdue_transfers(
+    authority: *const crate::spend_authority::FfiAccountSpendAuthority,
+    authority_len: usize,
     db_data: *const u8,
     db_data_len: usize,
     account_uuid_bytes: *const u8,
@@ -3609,6 +3636,9 @@ pub unsafe extern "C" fn zcashlc_migration_has_overdue_transfers(
     estimated_tip: i64,
 ) -> bool {
     let res = catch_panic(|| {
+        unsafe {
+            crate::spend_authority::require_orchard(authority, authority_len, account_uuid_bytes)?
+        };
         let mut ctx = unsafe {
             open_read(
                 system_rng(),
@@ -3647,12 +3677,17 @@ pub unsafe extern "C" fn zcashlc_migration_has_overdue_transfers(
 /// See [`open`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn zcashlc_migration_has_invalid_transfers(
+    authority: *const crate::spend_authority::FfiAccountSpendAuthority,
+    authority_len: usize,
     db_data: *const u8,
     db_data_len: usize,
     account_uuid_bytes: *const u8,
     network_id: u32,
 ) -> bool {
     let res = catch_panic(|| {
+        unsafe {
+            crate::spend_authority::require_orchard(authority, authority_len, account_uuid_bytes)?
+        };
         let mut ctx = unsafe {
             open_read(
                 system_rng(),
@@ -3711,6 +3746,8 @@ pub unsafe extern "C" fn zcashlc_migration_has_invalid_transfers(
 /// See [`open`]. Free the returned pointer with [`zcashlc_free_migration_note_split_proposal`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn zcashlc_migration_prepare_note_split(
+    authority: *const crate::spend_authority::FfiAccountSpendAuthority,
+    authority_len: usize,
     db_data: *const u8,
     db_data_len: usize,
     account_uuid_bytes: *const u8,
@@ -3718,6 +3755,9 @@ pub unsafe extern "C" fn zcashlc_migration_prepare_note_split(
     upgrade_gate_bypass: bool,
 ) -> *mut FfiNoteSplitProposal {
     let res = catch_panic(|| {
+        unsafe {
+            crate::spend_authority::require_orchard(authority, authority_len, account_uuid_bytes)?
+        };
         let mut ctx = unsafe {
             open(
                 system_rng(),
@@ -3784,6 +3824,8 @@ pub unsafe extern "C" fn zcashlc_migration_prepare_note_split(
 /// Free the returned pointer with [`zcashlc_free_migration_prepared_transfer`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn zcashlc_migration_sign_note_split(
+    authority: *const crate::spend_authority::FfiAccountSpendAuthority,
+    authority_len: usize,
     db_data: *const u8,
     db_data_len: usize,
     account_uuid_bytes: *const u8,
@@ -3795,6 +3837,9 @@ pub unsafe extern "C" fn zcashlc_migration_sign_note_split(
     upgrade_gate_bypass: bool,
 ) -> *mut FfiPreparedTransfer {
     let res = catch_panic(|| {
+        unsafe {
+            crate::spend_authority::require_orchard(authority, authority_len, account_uuid_bytes)?
+        };
         let mut ctx = unsafe {
             open(
                 system_rng(),
@@ -3817,7 +3862,7 @@ pub unsafe extern "C" fn zcashlc_migration_sign_note_split(
         let (mut state, _) = commit_or_resume(
             &mut system_rng(),
             &mut ctx,
-            Some(usk.orchard()),
+            usk.orchard(),
             false,
             proposal_handle,
         )?;
@@ -3883,12 +3928,17 @@ pub unsafe extern "C" fn zcashlc_migration_sign_note_split(
 /// See [`open`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn zcashlc_migration_residual_after_migration(
+    authority: *const crate::spend_authority::FfiAccountSpendAuthority,
+    authority_len: usize,
     db_data: *const u8,
     db_data_len: usize,
     account_uuid_bytes: *const u8,
     network_id: u32,
 ) -> i64 {
     let res = catch_panic(|| {
+        unsafe {
+            crate::spend_authority::require_orchard(authority, authority_len, account_uuid_bytes)?
+        };
         let mut ctx = unsafe {
             open(
                 system_rng(),
@@ -3928,12 +3978,17 @@ pub unsafe extern "C" fn zcashlc_migration_residual_after_migration(
 /// See [`open`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn zcashlc_migration_lock_residual(
+    authority: *const crate::spend_authority::FfiAccountSpendAuthority,
+    authority_len: usize,
     db_data: *const u8,
     db_data_len: usize,
     account_uuid_bytes: *const u8,
     network_id: u32,
 ) -> i64 {
     let res = catch_panic(|| {
+        unsafe {
+            crate::spend_authority::require_orchard(authority, authority_len, account_uuid_bytes)?
+        };
         let mut ctx = unsafe {
             open(
                 system_rng(),
@@ -4054,12 +4109,17 @@ pub unsafe extern "C" fn zcashlc_migration_unlock_residual(
 /// See [`open`]. Free the returned pointer with [`zcashlc_free_migration_run_estimate`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn zcashlc_migration_estimate_runs(
+    authority: *const crate::spend_authority::FfiAccountSpendAuthority,
+    authority_len: usize,
     db_data: *const u8,
     db_data_len: usize,
     account_uuid_bytes: *const u8,
     network_id: u32,
 ) -> *mut FfiMigrationRunEstimate {
     let res = catch_panic(|| {
+        unsafe {
+            crate::spend_authority::require_orchard(authority, authority_len, account_uuid_bytes)?
+        };
         let mut ctx = unsafe {
             open(
                 system_rng(),
@@ -4119,6 +4179,8 @@ pub unsafe extern "C" fn zcashlc_migration_estimate_runs(
 /// See [`open`]. Free the returned pointer with [`zcashlc_free_migration_schedule`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn zcashlc_migration_propose_transfers(
+    authority: *const crate::spend_authority::FfiAccountSpendAuthority,
+    authority_len: usize,
     db_data: *const u8,
     db_data_len: usize,
     account_uuid_bytes: *const u8,
@@ -4126,6 +4188,9 @@ pub unsafe extern "C" fn zcashlc_migration_propose_transfers(
     upgrade_gate_bypass: bool,
 ) -> *mut FfiMigrationSchedule {
     let res = catch_panic(|| {
+        unsafe {
+            crate::spend_authority::require_orchard(authority, authority_len, account_uuid_bytes)?
+        };
         let mut ctx = unsafe {
             open(
                 system_rng(),
@@ -4166,6 +4231,8 @@ pub unsafe extern "C" fn zcashlc_migration_propose_transfers(
 /// See [`open`]; `usk_ptr` must be valid for reads of `usk_len` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn zcashlc_migration_sign_and_store_schedule(
+    authority: *const crate::spend_authority::FfiAccountSpendAuthority,
+    authority_len: usize,
     db_data: *const u8,
     db_data_len: usize,
     account_uuid_bytes: *const u8,
@@ -4176,6 +4243,9 @@ pub unsafe extern "C" fn zcashlc_migration_sign_and_store_schedule(
     upgrade_gate_bypass: bool,
 ) -> bool {
     let res = catch_panic(|| {
+        unsafe {
+            crate::spend_authority::require_orchard(authority, authority_len, account_uuid_bytes)?
+        };
         let mut ctx = unsafe {
             open(
                 system_rng(),
@@ -4190,7 +4260,7 @@ pub unsafe extern "C" fn zcashlc_migration_sign_and_store_schedule(
         commit_or_resume(
             &mut system_rng(),
             &mut ctx,
-            Some(usk.orchard()),
+            usk.orchard(),
             false,
             proposal_handle,
         )?;
@@ -4237,6 +4307,8 @@ pub unsafe extern "C" fn zcashlc_migration_sign_and_store_schedule(
 /// pointer with [`zcashlc_free_migration_prove_outcome`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn zcashlc_migration_prove_transactions(
+    authority: *const crate::spend_authority::FfiAccountSpendAuthority,
+    authority_len: usize,
     db_data: *const u8,
     db_data_len: usize,
     account_uuid_bytes: *const u8,
@@ -4246,6 +4318,9 @@ pub unsafe extern "C" fn zcashlc_migration_prove_transactions(
     max_proofs: i64,
 ) -> *mut FfiMigrationProveOutcome {
     let res = catch_panic(|| {
+        unsafe {
+            crate::spend_authority::require_orchard(authority, authority_len, account_uuid_bytes)?
+        };
         let mut ctx = unsafe {
             open(
                 system_rng(),
@@ -4330,6 +4405,8 @@ pub unsafe extern "C" fn zcashlc_migration_prove_transactions(
 /// See [`open`]. Free the returned pointer with [`zcashlc_free_migration_prepared_transfer`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn zcashlc_migration_take_broadcast_transaction(
+    authority: *const crate::spend_authority::FfiAccountSpendAuthority,
+    authority_len: usize,
     db_data: *const u8,
     db_data_len: usize,
     account_uuid_bytes: *const u8,
@@ -4339,6 +4416,9 @@ pub unsafe extern "C" fn zcashlc_migration_take_broadcast_transaction(
     upgrade_gate_bypass: bool,
 ) -> *mut FfiPreparedTransfer {
     let res = catch_panic(|| {
+        unsafe {
+            crate::spend_authority::require_orchard(authority, authority_len, account_uuid_bytes)?
+        };
         let mut ctx = unsafe {
             open(
                 system_rng(),
@@ -4438,6 +4518,8 @@ pub unsafe extern "C" fn zcashlc_migration_take_broadcast_transaction(
 /// [`zcashlc_free_migration_prepared_transfer`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn zcashlc_migration_take_preparation_by_txid(
+    authority: *const crate::spend_authority::FfiAccountSpendAuthority,
+    authority_len: usize,
     db_data: *const u8,
     db_data_len: usize,
     account_uuid_bytes: *const u8,
@@ -4447,6 +4529,9 @@ pub unsafe extern "C" fn zcashlc_migration_take_preparation_by_txid(
     upgrade_gate_bypass: bool,
 ) -> *mut FfiPreparedTransfer {
     let res = catch_panic(|| {
+        unsafe {
+            crate::spend_authority::require_orchard(authority, authority_len, account_uuid_bytes)?
+        };
         let mut ctx = unsafe {
             open(
                 system_rng(),
@@ -4537,6 +4622,8 @@ pub unsafe extern "C" fn zcashlc_migration_take_preparation_by_txid(
 /// See [`open`]; for tag 0, `txid_bytes` must be valid for reads of 32 bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn zcashlc_migration_record_transfer_result(
+    authority: *const crate::spend_authority::FfiAccountSpendAuthority,
+    authority_len: usize,
     db_data: *const u8,
     db_data_len: usize,
     account_uuid_bytes: *const u8,
@@ -4546,6 +4633,9 @@ pub unsafe extern "C" fn zcashlc_migration_record_transfer_result(
     txid_bytes: *const u8,
 ) -> bool {
     let res = catch_panic(|| {
+        unsafe {
+            crate::spend_authority::require_orchard(authority, authority_len, account_uuid_bytes)?
+        };
         let mut ctx = unsafe {
             open(
                 system_rng(),
@@ -4630,6 +4720,8 @@ pub unsafe extern "C" fn zcashlc_migration_record_transfer_result(
 /// See [`open`]; `txid_bytes` must be valid for reads of 32 bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn zcashlc_migration_record_immediate_run(
+    authority: *const crate::spend_authority::FfiAccountSpendAuthority,
+    authority_len: usize,
     db_data: *const u8,
     db_data_len: usize,
     account_uuid_bytes: *const u8,
@@ -4637,6 +4729,9 @@ pub unsafe extern "C" fn zcashlc_migration_record_immediate_run(
     txid_bytes: *const u8,
 ) -> bool {
     let res = catch_panic(|| {
+        unsafe {
+            crate::spend_authority::require_orchard(authority, authority_len, account_uuid_bytes)?
+        };
         let mut ctx = unsafe {
             open(
                 system_rng(),
@@ -4705,6 +4800,8 @@ fn cancel_pending_run(ctx: &mut CallCtx) -> anyhow::Result<()> {
 /// also frees the schedule it carries.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn zcashlc_migration_restart_step(
+    authority: *const crate::spend_authority::FfiAccountSpendAuthority,
+    authority_len: usize,
     db_data: *const u8,
     db_data_len: usize,
     account_uuid_bytes: *const u8,
@@ -4712,6 +4809,9 @@ pub unsafe extern "C" fn zcashlc_migration_restart_step(
     upgrade_gate_bypass: bool,
 ) -> *mut FfiMigrationRestartOutcome {
     let res = catch_panic(|| {
+        unsafe {
+            crate::spend_authority::require_orchard(authority, authority_len, account_uuid_bytes)?
+        };
         let mut ctx = unsafe {
             open(
                 system_rng(),
@@ -4841,6 +4941,8 @@ pub unsafe extern "C" fn zcashlc_migration_cancel_run(
 /// bytes. Free the returned pointer with [`zcashlc_free_migration_schedule`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn zcashlc_migration_refresh_stale_transfers(
+    authority: *const crate::spend_authority::FfiAccountSpendAuthority,
+    authority_len: usize,
     db_data: *const u8,
     db_data_len: usize,
     account_uuid_bytes: *const u8,
@@ -4850,6 +4952,9 @@ pub unsafe extern "C" fn zcashlc_migration_refresh_stale_transfers(
     upgrade_gate_bypass: bool,
 ) -> *mut FfiMigrationSchedule {
     let res = catch_panic(|| {
+        unsafe {
+            crate::spend_authority::require_orchard(authority, authority_len, account_uuid_bytes)?
+        };
         let mut ctx = unsafe {
             open(
                 system_rng(),
@@ -4893,7 +4998,7 @@ pub unsafe extern "C" fn zcashlc_migration_refresh_stale_transfers(
         let mut rng = system_rng();
         let mut backend = account_migration(&ctx.wallet, ctx.account, &mut ctx.store_conn)?;
         for id in &expired {
-            if let Some(sk) = usk.as_ref().map(|usk| usk.orchard()) {
+            if let Some(sk) = usk.as_ref().and_then(|usk| usk.orchard()) {
                 engine::rebuild_expired_transfer(
                     &ctx.network,
                     &backend,
@@ -4950,6 +5055,8 @@ pub unsafe extern "C" fn zcashlc_migration_refresh_stale_transfers(
 /// [`zcashlc_free_migration_unsigned_transfer_pczts`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn zcashlc_migration_create_unsigned_note_split_pczts(
+    authority: *const crate::spend_authority::FfiAccountSpendAuthority,
+    authority_len: usize,
     db_data: *const u8,
     db_data_len: usize,
     account_uuid_bytes: *const u8,
@@ -4958,6 +5065,9 @@ pub unsafe extern "C" fn zcashlc_migration_create_unsigned_note_split_pczts(
     upgrade_gate_bypass: bool,
 ) -> *mut FfiUnsignedTransferPczts {
     let res = catch_panic(|| {
+        unsafe {
+            crate::spend_authority::require_orchard(authority, authority_len, account_uuid_bytes)?
+        };
         let mut ctx = unsafe {
             open(
                 system_rng(),
@@ -5002,6 +5112,8 @@ pub unsafe extern "C" fn zcashlc_migration_create_unsigned_note_split_pczts(
 /// [`zcashlc_free_migration_prepared_transfer`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn zcashlc_migration_store_signed_note_split_pczts(
+    authority: *const crate::spend_authority::FfiAccountSpendAuthority,
+    authority_len: usize,
     db_data: *const u8,
     db_data_len: usize,
     account_uuid_bytes: *const u8,
@@ -5013,6 +5125,9 @@ pub unsafe extern "C" fn zcashlc_migration_store_signed_note_split_pczts(
     upgrade_gate_bypass: bool,
 ) -> *mut FfiPreparedTransfer {
     let res = catch_panic(|| {
+        unsafe {
+            crate::spend_authority::require_orchard(authority, authority_len, account_uuid_bytes)?
+        };
         let mut ctx = unsafe {
             open(
                 system_rng(),
@@ -5071,6 +5186,8 @@ pub unsafe extern "C" fn zcashlc_migration_store_signed_note_split_pczts(
 /// [`zcashlc_free_migration_unsigned_transfer_pczts`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn zcashlc_migration_create_unsigned_transfer_pczts(
+    authority: *const crate::spend_authority::FfiAccountSpendAuthority,
+    authority_len: usize,
     db_data: *const u8,
     db_data_len: usize,
     account_uuid_bytes: *const u8,
@@ -5079,6 +5196,9 @@ pub unsafe extern "C" fn zcashlc_migration_create_unsigned_transfer_pczts(
     upgrade_gate_bypass: bool,
 ) -> *mut FfiUnsignedTransferPczts {
     let res = catch_panic(|| {
+        unsafe {
+            crate::spend_authority::require_orchard(authority, authority_len, account_uuid_bytes)?
+        };
         let mut ctx = unsafe {
             open(
                 system_rng(),
@@ -5195,6 +5315,8 @@ pub unsafe extern "C" fn zcashlc_migration_batch_pczts_by_actions(
 /// each `pczts[i]` for `pczt_lens[i]` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn zcashlc_migration_store_signed_schedule_pczts(
+    authority: *const crate::spend_authority::FfiAccountSpendAuthority,
+    authority_len: usize,
     db_data: *const u8,
     db_data_len: usize,
     account_uuid_bytes: *const u8,
@@ -5206,6 +5328,9 @@ pub unsafe extern "C" fn zcashlc_migration_store_signed_schedule_pczts(
     upgrade_gate_bypass: bool,
 ) -> bool {
     let res = catch_panic(|| {
+        unsafe {
+            crate::spend_authority::require_orchard(authority, authority_len, account_uuid_bytes)?
+        };
         let mut ctx = unsafe {
             open(
                 system_rng(),
@@ -5491,6 +5616,7 @@ mod tests {
             } else {
                 vec![[0u8; 32]]
             },
+            None,
             None,
         )
     }
@@ -6574,6 +6700,8 @@ mod tests {
 
         let propose_ptr = unsafe {
             zcashlc_migration_propose_transfers(
+                crate::spend_authority::fixture_authority(account_bytes.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account_bytes.as_ptr(),
@@ -6601,6 +6729,8 @@ mod tests {
 
         let committed = unsafe {
             zcashlc_migration_sign_and_store_schedule(
+                crate::spend_authority::fixture_authority(account_bytes.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account_bytes.as_ptr(),
@@ -6619,6 +6749,8 @@ mod tests {
         // needing a spending key.
         let reserve_ptr = unsafe {
             zcashlc_migration_refresh_stale_transfers(
+                crate::spend_authority::fixture_authority(account_bytes.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account_bytes.as_ptr(),
@@ -6858,7 +6990,7 @@ mod tests {
         use zcash_client_backend::proto::compact_formats::CompactOrchardAction;
         use zcash_note_encryption::Domain;
 
-        let fvk = FullViewingKey::from(usk.orchard());
+        let fvk = FullViewingKey::from(usk.orchard().expect("fixture Orchard key"));
         let recipient = fvk.address_at(0u32, Scope::External);
 
         let mut rng = StdRng::seed_from_u64(0x1806_0002 + seed_offset);
@@ -7107,6 +7239,8 @@ mod tests {
         // spend.
         let locked = unsafe {
             zcashlc_migration_lock_residual(
+                crate::spend_authority::fixture_authority(account_bytes.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account_bytes.as_ptr(),
@@ -7187,14 +7321,9 @@ mod tests {
 
         let usk = unsafe { crate::decode_usk(usk_bytes.as_ptr(), usk_bytes.len()) }
             .expect("the fixture usk decodes");
-        let (state, unsigned) = commit_or_resume(
-            &mut system_rng(),
-            &mut ctx,
-            Some(usk.orchard()),
-            false,
-            handle,
-        )
-        .expect("commit with the plan's own handle must succeed");
+        let (state, unsigned) =
+            commit_or_resume(&mut system_rng(), &mut ctx, usk.orchard(), false, handle)
+                .expect("commit with the plan's own handle must succeed");
         assert!(
             unsigned.is_empty(),
             "an in-process signed commit (usk present) returns no pending-signature pczts"
@@ -7269,14 +7398,8 @@ mod tests {
 
         let usk = unsafe { crate::decode_usk(usk_bytes.as_ptr(), usk_bytes.len()) }
             .expect("the fixture usk decodes");
-        let err = commit_or_resume(
-            &mut system_rng(),
-            &mut ctx,
-            Some(usk.orchard()),
-            false,
-            handle1,
-        )
-        .expect_err("committing with the SUPERSEDED first handle must fail");
+        let err = commit_or_resume(&mut system_rng(), &mut ctx, usk.orchard(), false, handle1)
+            .expect_err("committing with the SUPERSEDED first handle must fail");
         let message = err.to_string();
         assert!(
             message.starts_with(PLAN_STALE_PREFIX),
@@ -7346,7 +7469,7 @@ mod tests {
         let err = commit_or_resume(
             &mut system_rng(),
             &mut ctx,
-            Some(foreign_usk.orchard()),
+            foreign_usk.orchard(),
             false,
             handle,
         )
@@ -7539,6 +7662,8 @@ mod tests {
 
         let schedule_ptr = unsafe {
             zcashlc_migration_propose_transfers(
+                crate::spend_authority::fixture_authority(account_bytes.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account_bytes.as_ptr(),
@@ -7556,6 +7681,8 @@ mod tests {
         // CREATE branch: whichever of the two functions is called first commits the whole run.
         let preps_ptr = unsafe {
             zcashlc_migration_create_unsigned_note_split_pczts(
+                crate::spend_authority::fixture_authority(account_bytes.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account_bytes.as_ptr(),
@@ -7581,6 +7708,8 @@ mod tests {
         // RE-SERVE branch: the run now exists, so this second call resumes it.
         let transfers_ptr = unsafe {
             zcashlc_migration_create_unsigned_transfer_pczts(
+                crate::spend_authority::fixture_authority(account_bytes.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account_bytes.as_ptr(),
@@ -7868,6 +7997,8 @@ mod tests {
         let account = [7u8; 16];
         let locked = unsafe {
             zcashlc_migration_lock_residual(
+                crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account.as_ptr(),
@@ -7924,6 +8055,8 @@ mod tests {
         let account = create_fixture_account(&path);
         let ptr = unsafe {
             zcashlc_migration_estimate_runs(
+                crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account.as_ptr(),
@@ -7969,6 +8102,8 @@ mod tests {
 
         let ptr = unsafe {
             zcashlc_migration_estimate_runs(
+                crate::spend_authority::fixture_authority(account_bytes.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account_bytes.as_ptr(),
@@ -8341,6 +8476,8 @@ mod tests {
                     allow_zero_conf_shielding: true,
                 },
                 crate::ffi::FfiTransactionSizeBound::CONSENSUS,
+                crate::spend_authority::fixture_authority(account_bytes.as_ptr()).as_ptr(),
+                1,
             )
         };
         if ptr.is_null() {
@@ -8436,6 +8573,8 @@ mod tests {
             );
             let ptr = unsafe {
                 zcashlc_migration_estimate_runs(
+                    crate::spend_authority::fixture_authority(account_bytes.as_ptr()).as_ptr(),
+                    1,
                     path_bytes.as_ptr(),
                     path_bytes.len(),
                     account_bytes.as_ptr(),
@@ -8509,6 +8648,8 @@ mod tests {
 
         let est_ptr = unsafe {
             zcashlc_migration_estimate_runs(
+                crate::spend_authority::fixture_authority(account_bytes.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account_bytes.as_ptr(),
@@ -8526,6 +8667,8 @@ mod tests {
 
         let propose_ptr = unsafe {
             zcashlc_migration_propose_transfers(
+                crate::spend_authority::fixture_authority(account_bytes.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account_bytes.as_ptr(),
@@ -8586,6 +8729,8 @@ mod tests {
         let path_bytes = path.to_str().unwrap().as_bytes();
         let ptr = unsafe {
             zcashlc_migration_estimate_runs(
+                crate::spend_authority::fixture_authority(account_bytes.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account_bytes.as_ptr(),
@@ -8610,6 +8755,8 @@ mod tests {
         crate::zcashlc_clear_last_error();
         let residual = unsafe {
             zcashlc_migration_residual_after_migration(
+                crate::spend_authority::fixture_authority(account_bytes.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account_bytes.as_ptr(),
@@ -8740,6 +8887,8 @@ mod tests {
         crate::zcashlc_clear_last_error();
         let residual = unsafe {
             zcashlc_migration_residual_after_migration(
+                crate::spend_authority::fixture_authority(account_bytes.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account_bytes.as_ptr(),
@@ -8767,6 +8916,8 @@ mod tests {
         let path_bytes = path.to_str().unwrap().as_bytes();
         let ptr = unsafe {
             zcashlc_migration_prepare_note_split(
+                crate::spend_authority::fixture_authority(account_bytes.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account_bytes.as_ptr(),
@@ -8805,6 +8956,8 @@ mod tests {
         crate::zcashlc_clear_last_error();
         let needed = unsafe {
             zcashlc_migration_is_note_split_needed(
+                crate::spend_authority::fixture_authority(account_bytes.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account_bytes.as_ptr(),
@@ -8836,6 +8989,8 @@ mod tests {
         let path_bytes = path.to_str().unwrap().as_bytes();
         let ptr = unsafe {
             zcashlc_migration_restart_step(
+                crate::spend_authority::fixture_authority(account_bytes.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account_bytes.as_ptr(),
@@ -8878,6 +9033,8 @@ mod tests {
         let account = [7u8; 16];
         let locked = unsafe {
             zcashlc_migration_lock_residual(
+                crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account.as_ptr(),
@@ -9449,6 +9606,8 @@ mod tests {
 
         let recorded = unsafe {
             zcashlc_migration_record_immediate_run(
+                crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account.as_ptr(),
@@ -9461,6 +9620,8 @@ mod tests {
 
         let step = unsafe {
             zcashlc_migration_advance_step(
+                crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account.as_ptr(),
@@ -9585,6 +9746,8 @@ mod tests {
         let account = create_fixture_account(&path);
         let ptr = unsafe {
             zcashlc_migration_advance_step(
+                crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account.as_ptr(),
@@ -9726,6 +9889,8 @@ mod tests {
         let account = create_fixture_account(&path);
         let schedule_ptr = unsafe {
             zcashlc_migration_refresh_stale_transfers(
+                crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account.as_ptr(),
@@ -9762,6 +9927,8 @@ mod tests {
         store_fixture_state(&path, &account, &state);
         let schedule_ptr = unsafe {
             zcashlc_migration_refresh_stale_transfers(
+                crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account.as_ptr(),
@@ -9814,6 +9981,8 @@ mod tests {
         store_fixture_state(&path, &account, &state);
         let schedule_ptr = unsafe {
             zcashlc_migration_refresh_stale_transfers(
+                crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account.as_ptr(),
@@ -9928,6 +10097,8 @@ mod tests {
 
         let schedule_ptr = unsafe {
             zcashlc_migration_refresh_stale_transfers(
+                crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account.as_ptr(),
@@ -11460,6 +11631,8 @@ mod tests {
         store_fixture_state(&path, &account, &state);
         let overdue = unsafe {
             zcashlc_migration_has_overdue_transfers(
+                crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account.as_ptr(),
@@ -11508,6 +11681,8 @@ mod tests {
         store_fixture_state(&path, &account, &state);
         let overdue = unsafe {
             zcashlc_migration_has_overdue_transfers(
+                crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account.as_ptr(),
@@ -11555,6 +11730,8 @@ mod tests {
         store_fixture_state(&path, &account, &state);
         let overdue = unsafe {
             zcashlc_migration_has_overdue_transfers(
+                crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account.as_ptr(),
@@ -11599,6 +11776,8 @@ mod tests {
         store_fixture_state(&path, &account, &state);
         let invalid = unsafe {
             zcashlc_migration_has_invalid_transfers(
+                crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account.as_ptr(),
@@ -11641,6 +11820,8 @@ mod tests {
         store_fixture_state(&path, &account, &state);
         let invalid = unsafe {
             zcashlc_migration_has_invalid_transfers(
+                crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account.as_ptr(),
@@ -11725,6 +11906,8 @@ mod tests {
         let account = create_fixture_account(&path);
         let statuses_ptr = unsafe {
             zcashlc_migration_transaction_statuses(
+                crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account.as_ptr(),
@@ -11813,6 +11996,8 @@ mod tests {
 
         let statuses_ptr = unsafe {
             zcashlc_migration_transaction_statuses(
+                crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account.as_ptr(),
@@ -11920,6 +12105,8 @@ mod tests {
 
         let statuses_ptr = unsafe {
             zcashlc_migration_transaction_statuses(
+                crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account.as_ptr(),
@@ -12017,6 +12204,8 @@ mod tests {
 
         let statuses_ptr = unsafe {
             zcashlc_migration_transaction_statuses(
+                crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account.as_ptr(),
@@ -12152,6 +12341,8 @@ mod tests {
     ) -> (u32, u32, Vec<ProveTargetTuple>, i64, u32) {
         let ptr = unsafe {
             zcashlc_migration_advance_step(
+                crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account.as_ptr(),
@@ -12563,6 +12754,8 @@ mod tests {
         ffi_helpers::error_handling::clear_last_error();
         let ptr = unsafe {
             zcashlc_migration_advance_step(
+                crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account.as_ptr(),
@@ -12669,6 +12862,8 @@ mod tests {
     ) -> GatedStep {
         let ptr = unsafe {
             zcashlc_migration_advance_step(
+                crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account.as_ptr(),
@@ -12851,8 +13046,8 @@ mod tests {
 
     /// A funded fixture wallet holding a REAL run, committed at the wallet tip `commit_tip`: the
     /// pattern of [`commit_or_resume_succeeds_with_the_cached_plans_own_handle`], which calls
-    /// `commit_or_resume` directly and so passes through no gate. Every transaction of the run is
-    /// built for the consensus branch of the block after `commit_tip`.
+    /// `commit_or_resume` directly and so passes through no gate. The engine chooses each
+    /// transaction's consensus branch from its scheduled construction height.
     fn committed_run_fixture(tag: &str, commit_tip: u32) -> (PathBuf, [u8; 16]) {
         let (path, account, _plan) = committed_run_and_plan_fixture(tag, commit_tip);
         (path, account)
@@ -12886,14 +13081,8 @@ mod tests {
             .expect("the funded account has a real migration plan");
         let usk = unsafe { crate::decode_usk(usk_bytes.as_ptr(), usk_bytes.len()) }
             .expect("the fixture usk decodes");
-        commit_or_resume(
-            &mut system_rng(),
-            &mut ctx,
-            Some(usk.orchard()),
-            false,
-            handle,
-        )
-        .expect("the fixture run commits");
+        commit_or_resume(&mut system_rng(), &mut ctx, usk.orchard(), false, handle)
+            .expect("the fixture run commits");
         (path, account, plan)
     }
 
@@ -13370,6 +13559,8 @@ mod tests {
             match entry {
                 GatedEntry::ProposeTransfers => {
                     let ptr = zcashlc_migration_propose_transfers(
+                        crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                        1,
                         path_bytes.as_ptr(),
                         path_bytes.len(),
                         account.as_ptr(),
@@ -13382,6 +13573,8 @@ mod tests {
                 }
                 GatedEntry::PrepareNoteSplit => {
                     let ptr = zcashlc_migration_prepare_note_split(
+                        crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                        1,
                         path_bytes.as_ptr(),
                         path_bytes.len(),
                         account.as_ptr(),
@@ -13394,6 +13587,8 @@ mod tests {
                 }
                 GatedEntry::SignNoteSplit => {
                     let ptr = zcashlc_migration_sign_note_split(
+                        crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                        1,
                         path_bytes.as_ptr(),
                         path_bytes.len(),
                         account.as_ptr(),
@@ -13409,6 +13604,8 @@ mod tests {
                     succeeded
                 }
                 GatedEntry::SignAndStoreSchedule => zcashlc_migration_sign_and_store_schedule(
+                    crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                    1,
                     path_bytes.as_ptr(),
                     path_bytes.len(),
                     account.as_ptr(),
@@ -13420,6 +13617,8 @@ mod tests {
                 ),
                 GatedEntry::CreateUnsignedNoteSplitPczts => {
                     let ptr = zcashlc_migration_create_unsigned_note_split_pczts(
+                        crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                        1,
                         path_bytes.as_ptr(),
                         path_bytes.len(),
                         account.as_ptr(),
@@ -13433,6 +13632,8 @@ mod tests {
                 }
                 GatedEntry::CreateUnsignedTransferPczts => {
                     let ptr = zcashlc_migration_create_unsigned_transfer_pczts(
+                        crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                        1,
                         path_bytes.as_ptr(),
                         path_bytes.len(),
                         account.as_ptr(),
@@ -13446,6 +13647,8 @@ mod tests {
                 }
                 GatedEntry::StoreSignedNoteSplitPczts => {
                     let ptr = zcashlc_migration_store_signed_note_split_pczts(
+                        crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                        1,
                         path_bytes.as_ptr(),
                         path_bytes.len(),
                         account.as_ptr(),
@@ -13462,6 +13665,8 @@ mod tests {
                 }
                 GatedEntry::StoreSignedSchedulePczts => {
                     zcashlc_migration_store_signed_schedule_pczts(
+                        crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                        1,
                         path_bytes.as_ptr(),
                         path_bytes.len(),
                         account.as_ptr(),
@@ -13475,6 +13680,8 @@ mod tests {
                 }
                 GatedEntry::RefreshStaleTransfers => {
                     let ptr = zcashlc_migration_refresh_stale_transfers(
+                        crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                        1,
                         path_bytes.as_ptr(),
                         path_bytes.len(),
                         account.as_ptr(),
@@ -13539,6 +13746,8 @@ mod tests {
         crate::zcashlc_clear_last_error();
         let ptr = unsafe {
             zcashlc_migration_restart_step(
+                crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account.as_ptr(),
@@ -13590,6 +13799,8 @@ mod tests {
 
         let ptr = unsafe {
             zcashlc_migration_propose_transfers(
+                crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account.as_ptr(),
@@ -13628,6 +13839,8 @@ mod tests {
 
         let ptr = unsafe {
             zcashlc_migration_propose_transfers(
+                crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account.as_ptr(),
@@ -13712,6 +13925,7 @@ mod tests {
                 nu6_2: one,
                 nu6_3: one,
                 nu7: None,
+                nu8: None,
             },
         }
     }
@@ -14371,6 +14585,8 @@ mod tests {
     fn read_progress(path_bytes: &[u8], account: &[u8; 16]) -> (bool, u32, u32, i64, bool) {
         let ptr = unsafe {
             zcashlc_migration_progress(
+                crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account.as_ptr(),
@@ -14474,6 +14690,8 @@ mod tests {
         assert!(
             unsafe {
                 zcashlc_migration_record_immediate_run(
+                    crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                    1,
                     path_bytes.as_ptr(),
                     path_bytes.len(),
                     account.as_ptr(),
@@ -14508,6 +14726,8 @@ mod tests {
         assert!(
             unsafe {
                 zcashlc_migration_record_immediate_run(
+                    crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                    1,
                     path_bytes.as_ptr(),
                     path_bytes.len(),
                     account.as_ptr(),
@@ -14559,6 +14779,8 @@ mod tests {
         let account = create_fixture_account(&path);
         let ptr = unsafe {
             zcashlc_migration_sync_wakeups(
+                crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account.as_ptr(),
@@ -14621,6 +14843,8 @@ mod tests {
         let read_covers = || {
             let ptr = unsafe {
                 zcashlc_migration_sync_wakeups(
+                    crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                    1,
                     path_bytes.as_ptr(),
                     path_bytes.len(),
                     account.as_ptr(),
@@ -14694,6 +14918,8 @@ mod tests {
 
         let ptr = unsafe {
             zcashlc_migration_sync_wakeups(
+                crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account.as_ptr(),
@@ -14814,6 +15040,8 @@ mod tests {
     fn has_overdue(path_bytes: &[u8], account: &[u8; 16], estimated_tip: i64) -> bool {
         unsafe {
             zcashlc_migration_has_overdue_transfers(
+                crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account.as_ptr(),
@@ -14889,6 +15117,8 @@ mod tests {
         assert!(
             !unsafe {
                 zcashlc_migration_has_invalid_transfers(
+                    crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                    1,
                     path_bytes.as_ptr(),
                     path_bytes.len(),
                     account.as_ptr(),
@@ -15153,6 +15383,8 @@ mod tests {
     ) -> (u32, [u8; 32], Vec<u8>) {
         let ptr = unsafe {
             zcashlc_migration_take_broadcast_transaction(
+                crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account.as_ptr(),
@@ -15193,6 +15425,8 @@ mod tests {
     ) -> String {
         let ptr = unsafe {
             zcashlc_migration_take_broadcast_transaction(
+                crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account.as_ptr(),
@@ -15572,6 +15806,8 @@ mod tests {
     ) -> (u32, [u8; 32], Vec<u8>) {
         let ptr = unsafe {
             zcashlc_migration_take_preparation_by_txid(
+                crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account.as_ptr(),
@@ -15613,6 +15849,8 @@ mod tests {
     ) -> String {
         let ptr = unsafe {
             zcashlc_migration_take_preparation_by_txid(
+                crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account.as_ptr(),
@@ -15750,6 +15988,8 @@ mod tests {
         let ids = [0u32];
         let ptr = unsafe {
             zcashlc_migration_prove_transactions(
+                crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account.as_ptr(),
@@ -15901,6 +16141,8 @@ mod tests {
         // symbol.
         let ptr = unsafe {
             zcashlc_migration_take_preparation_by_txid(
+                crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account.as_ptr(),
@@ -16294,12 +16536,28 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
-    /// A row built for the branch before the activation is refused once the next block is the
-    /// activation block, before the seam can record it, and the scheduling bypass never
-    /// lifts this.
+    /// A deterministic NU6.3 row, independent of the planner's randomized construction height.
+    fn preactivation_delivery_fixture(tag: &str) -> (PathBuf, [u8; 16]) {
+        let (path, account) = gate_fixture(tag, 3_543_000);
+        let state = custom_state(
+            MigrationStatus::InProgress,
+            vec![provable_tx_row(
+                7,
+                MigrationTxKind::Transfer { crossing: 0 },
+                3_543_001,
+                4_000_000,
+                Some(3_542_900),
+                MigrationTxState::Signed,
+            )],
+        );
+        store_fixture_state(&path, &account, &state);
+        (path, account)
+    }
+
+    /// An old-branch transaction is refused at activation before the seam, even with the bypass.
     #[test]
     fn take_broadcast_refuses_an_old_branch_transaction_before_the_seam() {
-        let (path, account) = committed_run_fixture("take_old_branch", 3_543_000);
+        let (path, account) = preactivation_delivery_fixture("take_old_branch");
         let path_bytes = path.to_str().unwrap().as_bytes();
         let row = fixture_run_row(&path, &account, false);
         let spendable = spendable_fixture_orchard(&path, &account);
@@ -16329,7 +16587,7 @@ mod tests {
     /// short of it. (A wallet's tip only moves forward, so the cases run in that order.)
     #[test]
     fn take_broadcast_uses_the_higher_of_wallet_and_server_heights() {
-        let (path, account) = committed_run_fixture("take_higher_height", 3_543_000);
+        let (path, account) = preactivation_delivery_fixture("take_higher_height");
         let path_bytes = path.to_str().unwrap().as_bytes();
         let row = fixture_run_row(&path, &account, false);
 
@@ -16387,7 +16645,7 @@ mod tests {
     /// Valid committed work reaches the broadcast executor throughout the preactivation interval.
     #[test]
     fn take_broadcast_passes_valid_work_until_activation() {
-        let (path, account) = committed_run_fixture("take_preactivation", 3_543_000);
+        let (path, account) = preactivation_delivery_fixture("take_preactivation");
         let path_bytes = path.to_str().unwrap().as_bytes();
         let row = fixture_run_row(&path, &account, false);
 
@@ -16653,6 +16911,8 @@ mod tests {
     ) -> bool {
         unsafe {
             zcashlc_migration_record_transfer_result(
+                crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account.as_ptr(),
@@ -16740,6 +17000,8 @@ mod tests {
         // paths, and each wrapper coerces per ITS OWN error convention — pinned here verbatim.
         let overdue = unsafe {
             zcashlc_migration_has_overdue_transfers(
+                crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account.as_ptr(),
@@ -16750,6 +17012,8 @@ mod tests {
         assert!(!overdue, "error path coerces to false");
         let invalid = unsafe {
             zcashlc_migration_has_invalid_transfers(
+                crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account.as_ptr(),
@@ -16759,6 +17023,8 @@ mod tests {
         assert!(!invalid, "error path coerces to false");
         let statuses = unsafe {
             zcashlc_migration_transaction_statuses(
+                crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account.as_ptr(),
@@ -16768,6 +17034,8 @@ mod tests {
         assert!(statuses.is_null(), "error path reports null");
         let progress = unsafe {
             zcashlc_migration_progress(
+                crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account.as_ptr(),
@@ -16777,6 +17045,8 @@ mod tests {
         assert!(progress.is_null(), "error path reports null");
         let wakeups = unsafe {
             zcashlc_migration_sync_wakeups(
+                crate::spend_authority::fixture_authority(account.as_ptr()).as_ptr(),
+                1,
                 path_bytes.as_ptr(),
                 path_bytes.len(),
                 account.as_ptr(),

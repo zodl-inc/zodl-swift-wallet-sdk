@@ -161,7 +161,7 @@ public protocol Synchronizer: AnyObject {
     var connectionState: ConnectionState { get }
 
     /// This stream is backed by `CurrentValueSubject`. This is primary source of information about what is the SDK doing. New values are emitted when
-    /// `InternalSyncStatus` is changed inside the SDK.
+    /// `InternalSyncStatus` changes or balances refresh after a spend-authority update, including while stopped.
     ///
     /// Synchronization progress is part of the `InternalSyncStatus` so this stream emits lot of values. `throttle` can be used to control amout of values
     /// delivered. Values are delivered on random background thread.
@@ -366,6 +366,12 @@ public protocol Synchronizer: AnyObject {
 
     /// Creates the transactions in the given proposal.
     ///
+    /// The SDK checks the current `SpendAuthorityProvider` for the spending account and actual
+    /// input pools, even when a spending key is supplied. Revoking a required input pool rejects
+    /// a saved proposal; unrelated account or pool updates do not. Output-only pools need no
+    /// declaration. This is additional SDK policy, not a librustzcash requirement or a revocable
+    /// cryptographic permission.
+    ///
     /// - Parameter proposal: the proposal for which to create transactions.
     /// - Parameter spendingKey: the `UnifiedSpendingKey` associated with the account for which the proposal was created.
     ///
@@ -391,6 +397,9 @@ public protocol Synchronizer: AnyObject {
     ///
     /// The Sapling proving parameters are only downloaded when the proposal has a Sapling input,
     /// payment, change or dummy output.
+    ///
+    /// The current provider must still declare the proposal's account and actual input pools,
+    /// even with an explicit spending key, as in `createProposedTransactions(proposal:spendingKey:)`.
     ///
     /// A conformer that does not override this throws for ``OvkPolicy/discard`` rather than
     /// silently creating recoverable outputs.
@@ -448,6 +457,12 @@ public protocol Synchronizer: AnyObject {
     ) async throws -> Proposal
 
     /// Creates a partially-created (unsigned without proofs) transaction from the given proposal.
+    ///
+    /// The SDK applies the same current-provider input-pool check as
+    /// `createProposedTransactions(proposal:spendingKey:)`, without requesting a spending key.
+    /// A saved proposal is rejected if a required input pool was revoked, but not for unrelated
+    /// account or pool updates or missing output-only pools. This is additional SDK policy;
+    /// librustzcash can create an unsigned PCZT without that declaration.
     ///
     /// Do not call this multiple times in parallel, or you will generate PCZT instances that, if
     /// finalized, would double-spend the same notes.
@@ -649,7 +664,8 @@ public protocol Synchronizer: AnyObject {
     /// Imports a new account with UnifiedFullViewingKey.
     /// - Parameters:
     ///   - ufvk: unified full viewing key
-    ///   - purpose: of the account, either `spending` or `viewOnly`
+    ///   - purpose: ignored; declare signing capabilities through `Initializer.spendAuthority`.
+    ///   Derivation metadata is retained for both legacy purpose values.
     ///   - name: name of the account.
     ///   - keySource: custom optional string for clients, used for example to help identify the type of the account.
     ///   Pass ``Account/keystoneKeySource`` for a Keystone account: it sizes that account's

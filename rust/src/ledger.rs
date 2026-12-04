@@ -54,13 +54,13 @@ use pczt_ledger::{
     viewing::{AccountViewingKeys, TransparentAccountKey},
 };
 use tracing::debug;
-use transparent::{
-    address::TransparentAddress,
-    keys::{AccountPubKey, NonHardenedChildIndex, TransparentKeyScope},
-};
+use transparent::address::TransparentAddress;
 use zcash_address::unified::{self, Encoding as _};
 use zcash_client_backend::data_api::{Account as _, WalletRead, wallet::SignerView};
-use zcash_keys::keys::UnifiedFullViewingKey;
+use zcash_keys::keys::{
+    UnifiedFullViewingKey,
+    transparent::{AccountPubKey, NonHardenedChildIndex, TransparentKeyScope},
+};
 use zcash_protocol::consensus::Parameters as _;
 use zeroize::Zeroize;
 use zip32::AccountId;
@@ -1166,6 +1166,20 @@ pub unsafe extern "C" fn zcashlc_ledger_free_ble_deframer(handle: *mut FfiLedger
 /// A PCZT signing ceremony against one paired Ledger.
 pub struct FfiLedgerSignSession {
     inner: Mutex<SessionState>,
+    authority: crate::spend_authority::SharedAuthority,
+    authority_revision: u64,
+}
+
+impl FfiLedgerSignSession {
+    fn require_authority(&self) -> Result<(), LedgerError> {
+        let current = self.authority.read().unwrap_or_else(|e| e.into_inner());
+        if current.0 != self.authority_revision {
+            return Err(LedgerError::not_signable(
+                "Spend authority changed; recreate the Ledger signing session",
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// The session plus the progress counters the platform layer reports.
@@ -1425,6 +1439,7 @@ pub(crate) fn build_session(
 /// - `firmware_reply` must be valid for reads for `firmware_reply_len` bytes (or
 ///   `firmware_reply_len` must be zero).
 /// - None of the memory may be mutated for the duration of the call.
+/// - `authority` must point to a live `SpendAuthorityHandle` for the duration of the call.
 /// - Call [`zcashlc_ledger_free_sign_session`] to free the returned handle.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
@@ -1439,8 +1454,12 @@ pub unsafe extern "C" fn zcashlc_ledger_sign_session_new(
     zip32_account_index: u32,
     firmware_reply: *const u8,
     firmware_reply_len: usize,
+    authority: *const crate::spend_authority::SpendAuthorityHandle,
 ) -> *mut FfiLedgerSignSession {
     let res = catch_panic(|| {
+        let authority = unsafe { crate::spend_authority::shared(authority)? };
+        let (authority_revision, snapshot) =
+            authority.read().unwrap_or_else(|e| e.into_inner()).clone();
         let network_params = parse_network(network_id)?;
         let network = ledger_network(network_id)?;
         let device = parse_identity(device_identity)?;
@@ -1451,6 +1470,22 @@ pub unsafe extern "C" fn zcashlc_ledger_sign_session_new(
         let db_data =
             unsafe { wallet_db(crate::system_rng(), db_data, db_data_len, network_params)? };
         let account_uuid = account_uuid_from_bytes(account_uuid_bytes)?;
+        let orchard_authorized = snapshot.authorizes_account_pool(
+            &account_uuid,
+            zcash_protocol::PoolType::Shielded(zcash_protocol::ShieldedPool::Orchard),
+        );
+        let transparent_authorized =
+            snapshot.authorizes_account_pool(&account_uuid, zcash_protocol::PoolType::Transparent);
+        let ironwood_authorized = snapshot.authorizes_account_pool(
+            &account_uuid,
+            zcash_protocol::PoolType::Shielded(zcash_protocol::ShieldedPool::Ironwood),
+        );
+        if !orchard_authorized && !transparent_authorized && !ironwood_authorized {
+            return Err(LedgerError::not_signable(
+                "No Ledger signing capability was declared for this account",
+            )
+            .into());
+        }
         let account = db_data
             .get_account(account_uuid)?
             .ok_or_else(|| LedgerError::invalid_input("the account is not in this wallet"))?;
@@ -1470,6 +1505,32 @@ pub unsafe extern "C" fn zcashlc_ledger_sign_session_new(
         let pczt_bytes = unsafe { bytes(pczt_ptr, pczt_len)? };
         let pczt = Pczt::parse(pczt_bytes)
             .map_err(|_| LedgerError::invalid_input("the PCZT could not be parsed"))?;
+        for input in pczt.transparent().inputs() {
+            if !transparent_authorized {
+                return Err(LedgerError::not_signable(
+                    "Transparent signing authority is required for this Ledger transaction",
+                )
+                .into());
+            }
+            let hash = shape::p2pkh_hash(input.script_pubkey()).ok_or_else(|| {
+                LedgerError::not_signable("Standalone transparent scripts are not authorized")
+            })?;
+            let metadata = db_data.get_transparent_address_metadata(
+                account_uuid,
+                &TransparentAddress::PublicKeyHash(hash),
+            )?;
+            if !metadata.is_some_and(|metadata| {
+                matches!(
+                    metadata.source(),
+                    zcash_client_backend::wallet::TransparentAddressSource::Derived { .. }
+                )
+            }) {
+                return Err(LedgerError::not_signable(
+                    "Standalone transparent inputs are not authorized",
+                )
+                .into());
+            }
+        }
 
         let inputs = SessionInputs {
             network,
@@ -1477,7 +1538,7 @@ pub unsafe extern "C" fn zcashlc_ledger_sign_session_new(
             zip32_account,
             seed_fingerprint: derivation.map(|d| d.seed_fingerprint().to_bytes()),
             orchard_fvk: ufvk.orchard().cloned(),
-            transparent_key: ufvk.transparent().cloned(),
+            transparent_key: ufvk.p2pkh().cloned(),
             caps,
         };
         let lookup = |address: &TransparentAddress| {
@@ -1489,9 +1550,18 @@ pub unsafe extern "C" fn zcashlc_ledger_sign_session_new(
                 })
         };
         let state = build_session(pczt, inputs, &lookup)?;
+        if (!state.session.plan().orchard_real_spends().is_empty() && !orchard_authorized)
+            || (!state.session.plan().ironwood_real_spends().is_empty() && !ironwood_authorized)
+        {
+            return Err(LedgerError::not_signable(
+                "The Ledger transaction requires shielded signing authority not declared by the application",
+            ).into());
+        }
 
         Ok(Box::into_raw(Box::new(FfiLedgerSignSession {
             inner: Mutex::new(state),
+            authority,
+            authority_revision,
         })))
     });
     crate::unwrap_exc_or_null(res)
@@ -1624,6 +1694,7 @@ pub unsafe extern "C" fn zcashlc_ledger_sign_session_next_step(
     let res = catch_panic(AssertUnwindSafe(|| {
         let session = unsafe { handle.as_ref() }
             .ok_or_else(|| LedgerError::internal("a null Ledger session handle was passed"))?;
+        session.require_authority()?;
         let step = lock(&session.inner)?.next_step();
         Ok(Box::into_raw(Box::new(step)))
     }));
@@ -1677,6 +1748,7 @@ pub unsafe extern "C" fn zcashlc_ledger_sign_session_process_response(
     let res = catch_panic(AssertUnwindSafe(|| {
         let session = unsafe { handle.as_ref() }
             .ok_or_else(|| LedgerError::internal("a null Ledger session handle was passed"))?;
+        session.require_authority()?;
         let reply = unsafe { bytes(reply, reply_len)? };
         let status = lock(&session.inner)?.process_response(reply)?;
         Ok(match status {
@@ -1708,6 +1780,7 @@ pub unsafe extern "C" fn zcashlc_ledger_sign_session_finish(
     let res = catch_panic(AssertUnwindSafe(|| {
         let session = unsafe { handle.as_ref() }
             .ok_or_else(|| LedgerError::internal("a null Ledger session handle was passed"))?;
+        session.require_authority()?;
         let signed = lock(&session.inner)?.finish()?;
         Ok(ffi::BoxedSlice::some(signed))
     }));

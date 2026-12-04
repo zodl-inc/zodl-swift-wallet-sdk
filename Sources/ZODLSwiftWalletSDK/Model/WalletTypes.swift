@@ -34,8 +34,7 @@ extension Account {
     /// since no batch signing round bounds them.
     public static let ledgerKeySource = "ledger"
 
-    /// The `keySource` an app passes when it imports a unified full viewing key as a view-only account
-    /// (`AccountPurpose.viewOnly`).
+    /// A conventional `keySource` label for a viewing-only import. This label grants no signing authority.
     public static let viewOnlyKeySource = "view_only"
 }
 
@@ -189,7 +188,7 @@ extension Set<ReceiverType> {
 ///
 /// Transactions sent to this address are totally visible in the public
 /// ledger. See "Multiple transaction types" in https://z.cash/technology/
-public struct TransparentAddress: Equatable, StringEncoded, Comparable {
+public struct TransparentAddress: Equatable, StringEncoded, Comparable, Hashable {
     let encoding: String
 
     public var stringEncoded: String { encoding }
