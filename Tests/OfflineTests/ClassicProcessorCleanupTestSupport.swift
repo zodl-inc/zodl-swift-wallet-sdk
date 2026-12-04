@@ -17,7 +17,8 @@ struct ClassicProcessorCleanupFixture {
     static func make(
         storageDirectory: URL,
         endpoint: LightWalletEndpoint = LightWalletEndpointBuilder.default,
-        endpointSubmitter: EndpointSubmitter? = nil
+        endpointSubmitter: EndpointSubmitter? = nil,
+        spendAuthority: SpendAuthorityProvider = SpendAuthorityProvider()
     ) async throws -> ClassicProcessorCleanupFixture {
         let container = DIContainer()
         container.isTestEnvironment = true
@@ -91,7 +92,8 @@ struct ClassicProcessorCleanupFixture {
             alias: alias,
             loggingPolicy: .noLogging,
             isTorEnabled: false,
-            isExchangeRateEnabled: false
+            isExchangeRateEnabled: false,
+            spendAuthority: spendAuthority
         )
         if let endpointSubmitter {
             container.mock(type: SubmitPlanExecutor.self, isSingleton: true) { _ in

@@ -130,6 +130,7 @@ actor GatedFakeSlipstreamEngine: SlipstreamEngineControlling, SlipstreamTorStart
     /// that needs real balances (e.g. to exercise the [#1591] mask) scripts one via
     /// `setNextWalletSummary(_:)`.
     var nextWalletSummary: WalletSummary?
+    private var walletSummaryHandler: (@Sendable () async -> WalletSummary?)?
     /// When set, `reopen` throws it and leaves the handle closed.
     var reopenError: Error?
     /// When set, `start` throws it once its gate has been passed.
@@ -257,6 +258,10 @@ actor GatedFakeSlipstreamEngine: SlipstreamEngineControlling, SlipstreamTorStart
         nextWalletSummary = summary
     }
 
+    func setWalletSummaryHandler(_ handler: @escaping @Sendable () async -> WalletSummary?) {
+        walletSummaryHandler = handler
+    }
+
     func setReopenError(_ error: Error?) {
         reopenError = error
     }
@@ -344,8 +349,11 @@ actor GatedFakeSlipstreamEngine: SlipstreamEngineControlling, SlipstreamTorStart
     /// mirroring `snapshot()`'s own `isOpen` gate. Defaults to `nil` ("no balance data yet"), which
     /// every consumer already falls back from; a test that needs real balances scripts them via
     /// `setNextWalletSummary(_:)`.
-    func walletSummary(confirmationsPolicy: ConfirmationsPolicy) -> WalletSummary? {
+    func walletSummary(confirmationsPolicy: ConfirmationsPolicy) async -> WalletSummary? {
         record("walletSummary")
+        if let walletSummaryHandler {
+            return isOpen ? await walletSummaryHandler() : nil
+        }
         return isOpen ? nextWalletSummary : nil
     }
 

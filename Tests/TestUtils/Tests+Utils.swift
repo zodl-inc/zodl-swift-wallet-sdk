@@ -177,7 +177,8 @@ extension ZcashRustBackend {
         spendParamsPath: URL = SaplingParamsSourceURL.default.spendParamFileURL,
         outputParamsPath: URL = SaplingParamsSourceURL.default.outputParamFileURL,
         networkType: NetworkType,
-        migrationUpgradeGateBypass: MigrationUpgradeGateBypass = MigrationUpgradeGateBypass()
+        migrationUpgradeGateBypass: MigrationUpgradeGateBypass = MigrationUpgradeGateBypass(),
+        spendAuthority: SpendAuthorityProvider = SpendAuthorityProvider()
     ) -> ZcashRustBackend {
         ZcashRustBackend(
             dbData: dbData,
@@ -186,7 +187,8 @@ extension ZcashRustBackend {
             outputParamsPath: outputParamsPath,
             networkType: networkType,
             sdkFlags: SDKFlags(torEnabled: false, exchangeRateEnabled: false),
-            migrationUpgradeGateBypass: migrationUpgradeGateBypass
+            migrationUpgradeGateBypass: migrationUpgradeGateBypass,
+            spendAuthority: spendAuthority
         )
     }
 }

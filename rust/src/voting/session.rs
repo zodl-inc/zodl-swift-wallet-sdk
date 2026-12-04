@@ -43,11 +43,12 @@ use zcash_voting::delegate::KeystoneSigningRequest;
 use zcash_voting::storage::KeystoneSignatureInput;
 use zeroize::Zeroizing;
 
+use super::authorized_driver::AuthorizedDelegationDriver;
 use super::errors::{VotingResultExt, envelope_or_invalid_input, internal, invalid_input};
 use super::route::SdkRoute;
 use super::signer::SeedSpendAuthSigner;
 use super::store::{VotingDatabaseHandle, legacy_in_flight};
-use super::wallet_access::SdkWalletDbOpener;
+use super::wallet_access::{AuthorizedVotingWalletOpener, SdkWalletDbOpener};
 use super::wire::{
     BallotIntentDto, BundleLayoutDto, DelegationProgressDto, DrivePolicyDto, EligibilityDto,
     HostOverridesDto, KeystoneSignatureBatchResultDto, KeystoneSignedBundleDto,
@@ -219,7 +220,8 @@ pub struct VotingSession {
     ///
     /// `Arc` because the round driver hands it to the crate as a
     /// `DelegationDriver` while this session keeps using it.
-    pipeline: Arc<zcash_voting::DelegationPipeline<SdkWalletDbOpener>>,
+    pipeline: Arc<zcash_voting::DelegationPipeline<AuthorizedVotingWalletOpener>>,
+    authority: AuthorizedVotingWalletOpener,
     /// The PIR fleet delegation precompute queries, over [`Self::transport`]
     /// like every other service: a PIR query hides which rows are fetched, not
     /// who fetches them.
@@ -292,6 +294,10 @@ fn new_round_bundle_policy() -> zcash_voting::BundlePolicy {
 }
 
 impl VotingSession {
+    pub(super) fn require_authority(&self) -> anyhow::Result<()> {
+        self.authority.require_authority().ffi()
+    }
+
     /// Opens a session for one round over `store`'s sidecar.
     ///
     /// Validation runs front to back and fails on the first problem, so a host
@@ -308,6 +314,7 @@ impl VotingSession {
         binding: SessionBindingDto,
         route: SdkRoute,
         epoch: u64,
+        authority: crate::spend_authority::SharedAuthority,
     ) -> anyhow::Result<Self> {
         let database = store.scoped()?;
         // See the `_root` field's own doc comment: this keeps the handle's
@@ -366,11 +373,20 @@ impl VotingSession {
             .ffi()?;
 
         let bundle_policy = new_round_bundle_policy();
+        let account = uuid::Uuid::parse_str(&inputs.account_uuid)
+            .map(zcash_client_sqlite::AccountUuid::from_uuid)
+            .map_err(|_| invalid_input("Account UUID is invalid"))?;
+        let authority = AuthorizedVotingWalletOpener::new(
+            SdkWalletDbOpener::new(&inputs.wallet_db_path, store.network_id),
+            account,
+            authority,
+        )
+        .ffi()?;
 
         let pipeline = Arc::new(
             zcash_voting::DelegationPipeline::new(
                 Arc::clone(&database),
-                SdkWalletDbOpener::new(&inputs.wallet_db_path, store.network_id),
+                authority.clone(),
                 lwd,
                 &inputs.account_uuid,
                 hotkey,
@@ -444,6 +460,7 @@ impl VotingSession {
             _root: root,
             executor,
             pipeline,
+            authority,
             pir,
             transport,
             helper_client,
@@ -785,7 +802,11 @@ impl VotingSession {
         // `.clone()` rather than `Arc::clone`: the unsizing coercion to the
         // trait object happens at this binding, and `Arc::clone`'s argument
         // would have to already be one.
-        let driver: Arc<dyn zcash_voting::DelegationDriver> = self.pipeline.clone();
+        let driver: Arc<dyn zcash_voting::DelegationDriver> =
+            Arc::new(AuthorizedDelegationDriver {
+                pipeline: Arc::clone(&self.pipeline),
+                authority: self.authority.clone(),
+            });
         let delegation = match signer {
             Signer::None => None,
             Signer::Software(seed) => Some(zcash_voting::DelegationSigner::Software(Arc::new(
@@ -996,6 +1017,9 @@ impl HostInputs {
     /// out rather than cloned, so the session's inputs are cloned only for the
     /// fields the host has not replaced.
     fn resolved(&self) -> ResolvedHostConfiguration {
+        if self.session.require_authority().is_err() {
+            self.session.cancel();
+        }
         let live = self.live();
         ResolvedHostConfiguration {
             configured_helper_urls: live
@@ -1221,6 +1245,18 @@ mod tests {
         tempfile::TempDir,
         VotingSession,
     ) {
+        let (store, dir, session, _) = open_session_with_authority(tag);
+        (store, dir, session)
+    }
+
+    fn open_session_with_authority(
+        tag: u8,
+    ) -> (
+        crate::voting::store::VotingDatabaseHandle,
+        tempfile::TempDir,
+        VotingSession,
+        crate::spend_authority::SharedAuthority,
+    ) {
         let store = open_memory_store(crate::NETWORK_ID_TESTNET, "w");
         let (dir, wallet_path, account_uuid) =
             temp_wallet_db_with_account(crate::NETWORK_ID_TESTNET);
@@ -1230,15 +1266,56 @@ mod tests {
                 .expect("hotkey")
                 .stored_secret()
                 .to_vec();
+        let authority = voting_authority(&account_uuid);
         let session = VotingSession::open(
             &store,
             inputs,
             synthetic_binding(2, Some(hotkey)),
             SdkRoute::direct(),
             1,
+            Arc::clone(&authority),
         )
         .expect("open");
-        (store, dir, session)
+        (store, dir, session, authority)
+    }
+
+    #[test]
+    fn revocation_refuses_every_cached_delegation_stage_before_wallet_or_signer_access() {
+        use zcash_voting::{DelegationDriver, DelegationSigner, KeystoneSignatureSource};
+
+        struct NoProgress;
+        impl zcash_voting::DelegationProgressReporter for NoProgress {
+            fn on_progress(&self, _: zcash_voting::delegate::DelegationProgress) {}
+        }
+
+        let (_store, _dir, session, authority) = open_session_with_authority(0x95);
+        let driver = AuthorizedDelegationDriver {
+            pipeline: Arc::clone(&session.pipeline),
+            authority: session.authority.clone(),
+        };
+        let _ = session.plan();
+        {
+            let mut state = authority.write().unwrap();
+            state.0 += 1;
+            state.1 = zcash_client_backend::data_api::spend_authority::SpendAuthority::none();
+        }
+        let signer = DelegationSigner::Keystone(KeystoneSignatureSource::Stored);
+        let errors = [
+            driver.prepare_blocking(0, &session.pir, &NoProgress).err(),
+            driver
+                .prove_and_sign_blocking(0, &signer, &session.pir, &NoProgress)
+                .err(),
+            driver.resign_blocking(0, &signer).err(),
+        ];
+        for error in errors {
+            assert!(matches!(
+                error,
+                Some(zcash_voting::VotingError::Storage { message })
+                    if message.contains("Spend authority changed")
+            ));
+        }
+        assert!(session.require_authority().is_err());
+        session.cancel();
     }
 
     /// The refusal a wallet with nothing to vote with produces.
@@ -1294,6 +1371,7 @@ mod tests {
             synthetic_binding(1, None),
             SdkRoute::direct(),
             1,
+            voting_authority(&account_uuid),
         ) {
             Ok(_) => panic!("a malformed anchor tree state must not open a session"),
             Err(err) => err,
@@ -1347,6 +1425,7 @@ mod tests {
             synthetic_binding(1, None),
             SdkRoute::direct(),
             1,
+            voting_authority(&account_uuid),
         ) {
             Ok(_) => panic!("a custom network whose branch differs must not open a session"),
             Err(err) => err,
@@ -2132,6 +2211,7 @@ mod tests {
             synthetic_binding(2, None),
             SdkRoute::Refusing(Arc::clone(&attempts)),
             1,
+            voting_authority(&account_uuid),
         )
         .expect("open");
 
@@ -2205,6 +2285,7 @@ mod tests {
             synthetic_binding(2, Some(hotkey)),
             SdkRoute::direct(),
             1,
+            voting_authority(&account_uuid),
         )
         .expect("open session");
 

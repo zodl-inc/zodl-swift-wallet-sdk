@@ -93,6 +93,7 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
 
     let networkType: NetworkType
     let sdkFlags: SDKFlags
+    let spendAuthority: SpendAuthorityProvider
 
     /// The host's opt-out of the NU7 network-upgrade gate, read on every gated FFI call. The holder
     /// is shared by reference with whoever else was given it (the migration host hands one to every
@@ -142,7 +143,8 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
         networkType: NetworkType,
         logLevel: RustLogging = RustLogging.off,
         sdkFlags: SDKFlags,
-        migrationUpgradeGateBypass: MigrationUpgradeGateBypass = MigrationUpgradeGateBypass()
+        migrationUpgradeGateBypass: MigrationUpgradeGateBypass = MigrationUpgradeGateBypass(),
+        spendAuthority: SpendAuthorityProvider = SpendAuthorityProvider()
     ) {
         self.dbData = dbData.osStr()
         self.fsBlockDbRoot = fsBlockDbRoot.osPathStr()
@@ -151,6 +153,7 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
         self.networkType = networkType
         self.keyDeriving = ZcashKeyDerivationBackend(networkType: networkType)
         self.sdkFlags = sdkFlags
+        self.spendAuthority = spendAuthority
         self.migrationUpgradeGateBypass = migrationUpgradeGateBypass
 
         Self.rustInitLock.lock()
@@ -397,17 +400,21 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
         memo: MemoBytes?,
         sizeBound: TransactionSizeBound
     ) async throws -> FfiProposal {
-        let proposal = zcashlc_propose_transfer(
-            dbData.0,
-            dbData.1,
-            accountUUID.id,
-            [CChar](address.utf8CString),
-            value,
-            memo?.bytes,
-            networkType.networkId,
-            confirmationsPolicy.toBackend(),
-            sizeBound.ffiValue
-        )
+        let proposal = withSpendAuthority { authority, count in
+            zcashlc_propose_transfer(
+                dbData.0,
+                dbData.1,
+                accountUUID.id,
+                [CChar](address.utf8CString),
+                value,
+                memo?.bytes,
+                networkType.networkId,
+                confirmationsPolicy.toBackend(),
+                sizeBound.ffiValue,
+                authority,
+                count
+            )
+        }
 
         guard let proposal else {
             throw proposalError(
@@ -449,18 +456,22 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
         lane: SendMaxLane
     ) throws -> FfiProposal {
         let orchardOnly = lane.orchardOnly
-        let proposal = zcashlc_propose_send_max_transfer(
-            dbData.0,
-            dbData.1,
-            networkType.networkId,
-            accountUUID.id,
-            [CChar](address.utf8CString),
-            memo?.bytes,
-            ffiMode,
-            confirmationsPolicy.toBackend(),
-            orchardOnly,
-            lane.sizeBound.ffiValue
-        )
+        let proposal = withSpendAuthority { authority, count in
+            zcashlc_propose_send_max_transfer(
+                dbData.0,
+                dbData.1,
+                networkType.networkId,
+                accountUUID.id,
+                [CChar](address.utf8CString),
+                memo?.bytes,
+                ffiMode,
+                confirmationsPolicy.toBackend(),
+                orchardOnly,
+                lane.sizeBound.ffiValue,
+                authority,
+                count
+            )
+        }
 
         guard let proposal else {
             let fallback = "`proposeSendMaxTransfer` failed with unknown error"
@@ -510,12 +521,16 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
         let account = accountUUID.id
         let networkId = networkType.networkId
 
-        let proposal = zcashlc_propose_orchard_to_ironwood_migration(
-            dbDataPtr,
-            dbDataLen,
-            account,
-            networkId
-        )
+        let proposal = withSpendAuthority { authority, count in
+            zcashlc_propose_orchard_to_ironwood_migration(
+                dbDataPtr,
+                dbDataLen,
+                account,
+                networkId,
+                authority,
+                count
+            )
+        }
 
         guard let proposal else {
             throw proposalError(
@@ -539,15 +554,19 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
         accountUUID: AccountUUID,
         sizeBound: TransactionSizeBound
     ) async throws -> FfiProposal {
-        let proposal = zcashlc_propose_transfer_from_uri(
-            dbData.0,
-            dbData.1,
-            accountUUID.id,
-            [CChar](uri.utf8CString),
-            networkType.networkId,
-            confirmationsPolicy.toBackend(),
-            sizeBound.ffiValue
-        )
+        let proposal = withSpendAuthority { authority, count in
+            zcashlc_propose_transfer_from_uri(
+                dbData.0,
+                dbData.1,
+                accountUUID.id,
+                [CChar](uri.utf8CString),
+                networkType.networkId,
+                confirmationsPolicy.toBackend(),
+                sizeBound.ffiValue,
+                authority,
+                count
+            )
+        }
 
         guard let proposal else {
             throw proposalError(
@@ -572,16 +591,20 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
     ) async throws -> Pczt {
         let proposalBytes = try proposal.serializedData(partial: false).bytes
 
-        let pcztPtr = proposalBytes.withUnsafeBufferPointer { proposalPtr in
-            zcashlc_create_pczt_from_proposal(
-                dbData.0,
-                dbData.1,
-                networkType.networkId,
-                proposalPtr.baseAddress,
-                UInt(proposalBytes.count),
-                accountUUID.id,
-                sizeBound.ffiValue
-            )
+        let pcztPtr = withSpendAuthority { authority, count in
+            proposalBytes.withUnsafeBufferPointer { proposalPtr in
+                zcashlc_create_pczt_from_proposal(
+                    dbData.0,
+                    dbData.1,
+                    networkType.networkId,
+                    proposalPtr.baseAddress,
+                    UInt(proposalBytes.count),
+                    accountUUID.id,
+                    sizeBound.ffiValue,
+                    authority,
+                    count
+                )
+            }
         }
 
         guard let pcztPtr else {
@@ -755,7 +778,8 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
                     deviceIdentity,
                     binding.zip32AccountIndex.index,
                     replyBytes,
-                    replyCount
+                    replyCount,
+                    spendAuthority.liveAuthority.handle
                 )
             }
         }
@@ -897,12 +921,16 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
     // DB-READ (audited 2026-08-03): get_transparent_balances — SELECT-only; the only inserts
     // in the body are into a Rust HashMap.
     func getTransparentBalance(accountUUID: AccountUUID) async throws -> Int64 {
-        let balance = zcashlc_get_total_transparent_balance_for_account(
-            dbData.0,
-            dbData.1,
-            networkType.networkId,
-            accountUUID.id
-        )
+        let balance = withSpendAuthority { authority, count in
+            zcashlc_get_total_transparent_balance_for_account(
+                dbData.0,
+                dbData.1,
+                networkType.networkId,
+                accountUUID.id,
+                authority,
+                count
+            )
+        }
 
         guard balance >= 0 else {
             throw ZcashError.rustGetTransparentBalance(
@@ -917,13 +945,17 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
     // DB-READ (audited 2026-08-03): get_spendable_transparent_outputs — SELECT-only; the
     // lock policy only filters rows, acquires nothing.
     func getVerifiedTransparentBalance(accountUUID: AccountUUID) async throws -> Int64 {
-        let balance = zcashlc_get_verified_transparent_balance_for_account(
-            dbData.0,
-            dbData.1,
-            networkType.networkId,
-            accountUUID.id,
-            shieldingConfirmationsPolicy.toBackend()
-        )
+        let balance = withSpendAuthority { authority, count in
+            zcashlc_get_verified_transparent_balance_for_account(
+                dbData.0,
+                dbData.1,
+                networkType.networkId,
+                accountUUID.id,
+                shieldingConfirmationsPolicy.toBackend(),
+                authority,
+                count
+            )
+        }
 
         guard balance >= 0 else {
             throw ZcashError.rustGetVerifiedTransparentBalance(
@@ -1399,7 +1431,16 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
     // DB-READ (audited 2026-09-01): get_wallet_summary — verified no INSERT/UPDATE/DELETE/DDL
     // across its whole body; the summary pointer is freed before this function returns.
     private func getUnmaskedWalletSummary() throws -> WalletSummary? {
-        let summaryPtr = zcashlc_get_wallet_summary(dbData.0, dbData.1, networkType.networkId, confirmationsPolicy.toBackend())
+        let summaryPtr = withSpendAuthority { authority, count in
+            zcashlc_get_wallet_summary(
+                dbData.0,
+                dbData.1,
+                networkType.networkId,
+                confirmationsPolicy.toBackend(),
+                authority,
+                count
+            )
+        }
 
         guard let summaryPtr else {
             throw ZcashError.rustGetWalletSummary(lastErrorMessage(fallback: "`getWalletSummary` failed with unknown error"))
@@ -1482,16 +1523,20 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
         shieldingThreshold: Zatoshi,
         transparentReceiver: String?
     ) async throws -> FfiProposal? {
-        let proposal = zcashlc_propose_shielding(
-            dbData.0,
-            dbData.1,
-            accountUUID.id,
-            memo?.bytes,
-            UInt64(shieldingThreshold.amount),
-            transparentReceiver.map { [CChar]($0.utf8CString) },
-            networkType.networkId,
-            shieldingConfirmationsPolicy.toBackend()
-        )
+        let proposal = withSpendAuthority { authority, count in
+            zcashlc_propose_shielding(
+                dbData.0,
+                dbData.1,
+                accountUUID.id,
+                memo?.bytes,
+                UInt64(shieldingThreshold.amount),
+                transparentReceiver.map { [CChar]($0.utf8CString) },
+                networkType.networkId,
+                shieldingConfirmationsPolicy.toBackend(),
+                authority,
+                count
+            )
+        }
 
         guard let proposal else {
             throw ZcashError.rustShieldFunds(lastErrorMessage(fallback: "Failed with nil proposal."))
@@ -1522,23 +1567,27 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
         // and cannot be rolled back, so cancellation must be checked here, before it starts.
         try Task.checkCancellation()
         try GiftCardTransactionCreationContext.admission?.beginNativeCreation()
-        let txIdsPtr = proposalBytes.withUnsafeBufferPointer { proposalPtr in
-            usk.bytes.withUnsafeBufferPointer { uskPtr in
-                zcashlc_create_proposed_transactions(
-                    dbData.0,
-                    dbData.1,
-                    proposalPtr.baseAddress,
-                    UInt(proposalBytes.count),
-                    uskPtr.baseAddress,
-                    UInt(usk.bytes.count),
-                    spendParamsPath.0,
-                    spendParamsPath.1,
-                    outputParamsPath.0,
-                    outputParamsPath.1,
-                    networkType.networkId,
-                    ovkPolicy.ffiValue,
-                    sizeBound.ffiValue
-                )
+        let txIdsPtr = withSpendAuthority { authority, count in
+            proposalBytes.withUnsafeBufferPointer { proposalPtr in
+                usk.bytes.withUnsafeBufferPointer { uskPtr in
+                    zcashlc_create_proposed_transactions(
+                        dbData.0,
+                        dbData.1,
+                        proposalPtr.baseAddress,
+                        UInt(proposalBytes.count),
+                        uskPtr.baseAddress,
+                        UInt(usk.bytes.count),
+                        spendParamsPath.0,
+                        spendParamsPath.1,
+                        outputParamsPath.0,
+                        outputParamsPath.1,
+                        networkType.networkId,
+                        ovkPolicy.ffiValue,
+                        sizeBound.ffiValue,
+                        authority,
+                        count
+                    )
+                }
             }
         }
 
@@ -1814,14 +1863,18 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
         // "error", and only a recorded last-error distinguishes the two.
         zcashlc_clear_last_error()
 
-        let stepPtr = zcashlc_migration_advance_step(
-            dbData.0,
-            dbData.1,
-            account.id,
-            networkType.networkId,
-            estimatedTip.map(Int64.init) ?? -1,
-            migrationUpgradeGateBypass.isBypassed
-        )
+        let stepPtr = withSpendAuthority { authority, count in
+            zcashlc_migration_advance_step(
+                authority,
+                count,
+                dbData.0,
+                dbData.1,
+                account.id,
+                networkType.networkId,
+                estimatedTip.map(Int64.init) ?? -1,
+                migrationUpgradeGateBypass.isBypassed
+            )
+        }
 
         // NULL with no recorded error is the benign "no migration run is stored" answer (the
         // pointer analog of the bool/`-1` sentinel reads above).
@@ -1852,12 +1905,16 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
     // SQLITE_READONLY rather than silently reclassifying the call. Mined promotion is persisted
     // by the write lanes (advance-step sweep, prove sweep, delivery serves).
     func migrationSyncWakeups(for account: AccountUUID) async throws -> [MigrationSyncWakeup] {
-        let wakeupsPtr = zcashlc_migration_sync_wakeups(
-            dbData.0,
-            dbData.1,
-            account.id,
-            networkType.networkId
-        )
+        let wakeupsPtr = withSpendAuthority { authority, count in
+            zcashlc_migration_sync_wakeups(
+                authority,
+                count,
+                dbData.0,
+                dbData.1,
+                account.id,
+                networkType.networkId
+            )
+        }
 
         guard let wakeupsPtr else {
             throw migrationRoutedError(
@@ -1990,12 +2047,16 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
     // SQLITE_READONLY rather than silently reclassifying the call. Mined promotion is persisted
     // by the write lanes (advance-step sweep, prove sweep, delivery serves).
     func migrationProgress(for account: AccountUUID) async throws -> MigrationProgress? {
-        let progressPtr = zcashlc_migration_progress(
-            dbData.0,
-            dbData.1,
-            account.id,
-            networkType.networkId
-        )
+        let progressPtr = withSpendAuthority { authority, count in
+            zcashlc_migration_progress(
+                authority,
+                count,
+                dbData.0,
+                dbData.1,
+                account.id,
+                networkType.networkId
+            )
+        }
 
         guard let progressPtr else {
             throw ZcashError.rustMigrationProgress(lastErrorMessage(fallback: "`migrationProgress` failed with unknown error"))
@@ -2012,12 +2073,16 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
     // SQLITE_READONLY rather than silently reclassifying the call. Mined promotion is persisted
     // by the write lanes (advance-step sweep, prove sweep, delivery serves).
     func migrationTransactionStatuses(for account: AccountUUID) async throws -> [MigrationTransactionStatus] {
-        let statusesPtr = zcashlc_migration_transaction_statuses(
-            dbData.0,
-            dbData.1,
-            account.id,
-            networkType.networkId
-        )
+        let statusesPtr = withSpendAuthority { authority, count in
+            zcashlc_migration_transaction_statuses(
+                authority,
+                count,
+                dbData.0,
+                dbData.1,
+                account.id,
+                networkType.networkId
+            )
+        }
 
         guard let statusesPtr else {
             throw ZcashError.rustMigrationTransactionStatuses(
@@ -2047,12 +2112,16 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
         // this call's own legitimate `false`.
         zcashlc_clear_last_error()
 
-        let needed = zcashlc_migration_is_note_split_needed(
-            dbData.0,
-            dbData.1,
-            account.id,
-            networkType.networkId
-        )
+        let needed = withSpendAuthority { authority, count in
+            zcashlc_migration_is_note_split_needed(
+                authority,
+                count,
+                dbData.0,
+                dbData.1,
+                account.id,
+                networkType.networkId
+            )
+        }
 
         // `false` overloads "legitimately not needed" and "error" (see `zcashlc_last_error_message`);
         // only a recorded last-error distinguishes the two.
@@ -2075,14 +2144,18 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
         // `migrationIsNoteSplitNeeded` above).
         zcashlc_clear_last_error()
 
-        let hasOverdue = zcashlc_migration_has_overdue_transfers(
-            dbData.0,
-            dbData.1,
-            account.id,
-            networkType.networkId,
-            // `-1` disables the estimate on the rust side.
-            estimatedTip.map(Int64.init) ?? -1
-        )
+        let hasOverdue = withSpendAuthority { authority, count in
+            zcashlc_migration_has_overdue_transfers(
+                authority,
+                count,
+                dbData.0,
+                dbData.1,
+                account.id,
+                networkType.networkId,
+                // `-1` disables the estimate on the rust side.
+                estimatedTip.map(Int64.init) ?? -1
+            )
+        }
 
         // `false` overloads "legitimately none overdue" and "error"; check last-error to disambiguate.
         if !hasOverdue, zcashlc_last_error_length() > 0 {
@@ -2104,12 +2177,16 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
         // `migrationIsNoteSplitNeeded` above).
         zcashlc_clear_last_error()
 
-        let hasInvalid = zcashlc_migration_has_invalid_transfers(
-            dbData.0,
-            dbData.1,
-            account.id,
-            networkType.networkId
-        )
+        let hasInvalid = withSpendAuthority { authority, count in
+            zcashlc_migration_has_invalid_transfers(
+                authority,
+                count,
+                dbData.0,
+                dbData.1,
+                account.id,
+                networkType.networkId
+            )
+        }
 
         // `false` overloads "legitimately none invalid" and "error"; check last-error to disambiguate.
         if !hasInvalid, zcashlc_last_error_length() > 0 {
@@ -2123,13 +2200,17 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
 
     @DBActor
     func migrationPrepareNoteSplit(for account: AccountUUID) async throws -> NoteSplitProposal {
-        let proposalPtr = zcashlc_migration_prepare_note_split(
-            dbData.0,
-            dbData.1,
-            account.id,
-            networkType.networkId,
-            migrationUpgradeGateBypass.isBypassed
-        )
+        let proposalPtr = withSpendAuthority { authority, count in
+            zcashlc_migration_prepare_note_split(
+                authority,
+                count,
+                dbData.0,
+                dbData.1,
+                account.id,
+                networkType.networkId,
+                migrationUpgradeGateBypass.isBypassed
+            )
+        }
 
         guard let proposalPtr else {
             throw migrationRoutedError(
@@ -2201,17 +2282,21 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
         submissionServerHeight: BlockHeight,
         for account: AccountUUID
     ) async throws -> PreparedMigrationTransfer {
-        let preparedPtr = zcashlc_migration_sign_note_split(
-            dbData.0,
-            dbData.1,
-            account.id,
-            networkType.networkId,
-            proposal.proposalHandle,
-            usk.bytes,
-            UInt(usk.bytes.count),
-            Int64(submissionServerHeight),
-            migrationUpgradeGateBypass.isBypassed
-        )
+        let preparedPtr = withSpendAuthority { authority, count in
+            zcashlc_migration_sign_note_split(
+                authority,
+                count,
+                dbData.0,
+                dbData.1,
+                account.id,
+                networkType.networkId,
+                proposal.proposalHandle,
+                usk.bytes,
+                UInt(usk.bytes.count),
+                Int64(submissionServerHeight),
+                migrationUpgradeGateBypass.isBypassed
+            )
+        }
 
         guard let preparedPtr else {
             throw migrationRoutedError(
@@ -2240,12 +2325,16 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
         // `migrationIsNoteSplitNeeded` above).
         zcashlc_clear_last_error()
 
-        let residual = zcashlc_migration_residual_after_migration(
-            dbData.0,
-            dbData.1,
-            account.id,
-            networkType.networkId
-        )
+        let residual = withSpendAuthority { authority, count in
+            zcashlc_migration_residual_after_migration(
+                authority,
+                count,
+                dbData.0,
+                dbData.1,
+                account.id,
+                networkType.networkId
+            )
+        }
 
         // `-1` overloads "legitimately no residual" and "error"; check last-error to disambiguate.
         if residual < 0 {
@@ -2263,12 +2352,16 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
 
     @DBActor
     func lockMigrationResidual(accountUUID: AccountUUID) async throws -> Zatoshi {
-        let locked = zcashlc_migration_lock_residual(
-            dbData.0,
-            dbData.1,
-            accountUUID.id,
-            networkType.networkId
-        )
+        let locked = withSpendAuthority { authority, count in
+            zcashlc_migration_lock_residual(
+                authority,
+                count,
+                dbData.0,
+                dbData.1,
+                accountUUID.id,
+                networkType.networkId
+            )
+        }
 
         // Unlike the ambiguous sentinels above, `-1` here means only "error": `0` is the
         // legitimate "nothing was spendable" answer, so no last-error disambiguation is needed.
@@ -2305,12 +2398,16 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
     // write). Stays serialized.
     @DBActor
     func estimateMigrationRuns(accountUUID: AccountUUID) async throws -> MigrationRunEstimate {
-        let estimatePtr = zcashlc_migration_estimate_runs(
-            dbData.0,
-            dbData.1,
-            accountUUID.id,
-            networkType.networkId
-        )
+        let estimatePtr = withSpendAuthority { authority, count in
+            zcashlc_migration_estimate_runs(
+                authority,
+                count,
+                dbData.0,
+                dbData.1,
+                accountUUID.id,
+                networkType.networkId
+            )
+        }
 
         guard let estimatePtr else {
             throw ZcashError.rustMigrationEstimateRuns(
@@ -2325,13 +2422,17 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
 
     @DBActor
     func migrationProposeTransfers(for account: AccountUUID) async throws -> MigrationSchedule {
-        let schedulePtr = zcashlc_migration_propose_transfers(
-            dbData.0,
-            dbData.1,
-            account.id,
-            networkType.networkId,
-            migrationUpgradeGateBypass.isBypassed
-        )
+        let schedulePtr = withSpendAuthority { authority, count in
+            zcashlc_migration_propose_transfers(
+                authority,
+                count,
+                dbData.0,
+                dbData.1,
+                account.id,
+                networkType.networkId,
+                migrationUpgradeGateBypass.isBypassed
+            )
+        }
 
         guard let schedulePtr else {
             throw migrationRoutedError(
@@ -2374,16 +2475,20 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
         usk: UnifiedSpendingKey,
         for account: AccountUUID
     ) async throws {
-        let success = zcashlc_migration_sign_and_store_schedule(
-            dbData.0,
-            dbData.1,
-            account.id,
-            networkType.networkId,
-            schedule.proposalHandle,
-            usk.bytes,
-            UInt(usk.bytes.count),
-            migrationUpgradeGateBypass.isBypassed
-        )
+        let success = withSpendAuthority { authority, count in
+            zcashlc_migration_sign_and_store_schedule(
+                authority,
+                count,
+                dbData.0,
+                dbData.1,
+                account.id,
+                networkType.networkId,
+                schedule.proposalHandle,
+                usk.bytes,
+                UInt(usk.bytes.count),
+                migrationUpgradeGateBypass.isBypassed
+            )
+        }
 
         guard success else {
             throw migrationRoutedError(
@@ -2431,15 +2536,19 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
             zcashlc_clear_last_error()
 
             let outcomePtr = ids.withUnsafeBufferPointer { buffer in
-                zcashlc_migration_prove_transactions(
-                    dbData.0,
-                    dbData.1,
-                    account.id,
-                    networkType.networkId,
-                    buffer.baseAddress,
-                    UInt(buffer.count),
-                    1
-                )
+                withSpendAuthority { authority, count in
+                    zcashlc_migration_prove_transactions(
+                        authority,
+                        count,
+                        dbData.0,
+                        dbData.1,
+                        account.id,
+                        networkType.networkId,
+                        buffer.baseAddress,
+                        UInt(buffer.count),
+                        1
+                    )
+                }
             }
 
             guard let outcomePtr else {
@@ -2487,15 +2596,19 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
                 return nil
             }
 
-            return zcashlc_migration_take_preparation_by_txid(
-                dbData.0,
-                dbData.1,
-                account.id,
-                networkType.networkId,
-                bufferPtr,
-                Int64(submissionServerHeight),
-                migrationUpgradeGateBypass.isBypassed
-            )
+            return withSpendAuthority { authority, count in
+                zcashlc_migration_take_preparation_by_txid(
+                    authority,
+                    count,
+                    dbData.0,
+                    dbData.1,
+                    account.id,
+                    networkType.networkId,
+                    bufferPtr,
+                    Int64(submissionServerHeight),
+                    migrationUpgradeGateBypass.isBypassed
+                )
+            }
         }
 
         guard let preparedPtr else {
@@ -2524,15 +2637,19 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
         submissionServerHeight: BlockHeight,
         for account: AccountUUID
     ) async throws -> PreparedMigrationTransfer {
-        let preparedPtr = zcashlc_migration_take_broadcast_transaction(
-            dbData.0,
-            dbData.1,
-            account.id,
-            networkType.networkId,
-            id,
-            Int64(submissionServerHeight),
-            migrationUpgradeGateBypass.isBypassed
-        )
+        let preparedPtr = withSpendAuthority { authority, count in
+            zcashlc_migration_take_broadcast_transaction(
+                authority,
+                count,
+                dbData.0,
+                dbData.1,
+                account.id,
+                networkType.networkId,
+                id,
+                Int64(submissionServerHeight),
+                migrationUpgradeGateBypass.isBypassed
+            )
+        }
 
         guard let preparedPtr else {
             throw migrationRoutedError(
@@ -2582,15 +2699,19 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
             resultTag = 3
         }
 
-        let success = zcashlc_migration_record_transfer_result(
-            dbData.0,
-            dbData.1,
-            account.id,
-            networkType.networkId,
-            transferId,
-            resultTag,
-            txidBytes
-        )
+        let success = withSpendAuthority { authority, count in
+            zcashlc_migration_record_transfer_result(
+                authority,
+                count,
+                dbData.0,
+                dbData.1,
+                account.id,
+                networkType.networkId,
+                transferId,
+                resultTag,
+                txidBytes
+            )
+        }
 
         guard success else {
             throw ZcashError.rustMigrationRecordTransferResult(
@@ -2610,13 +2731,17 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
                 return false
             }
 
-            return zcashlc_migration_record_immediate_run(
-                dbData.0,
-                dbData.1,
-                account.id,
-                networkType.networkId,
-                bufferPtr
-            )
+            return withSpendAuthority { authority, count in
+                zcashlc_migration_record_immediate_run(
+                    authority,
+                    count,
+                    dbData.0,
+                    dbData.1,
+                    account.id,
+                    networkType.networkId,
+                    bufferPtr
+                )
+            }
         }
 
         guard success else {
@@ -2628,13 +2753,17 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
 
     @DBActor
     func migrationRestartStep(for account: AccountUUID) async throws -> MigrationRestartOutcome {
-        let outcomePtr = zcashlc_migration_restart_step(
-            dbData.0,
-            dbData.1,
-            account.id,
-            networkType.networkId,
-            migrationUpgradeGateBypass.isBypassed
-        )
+        let outcomePtr = withSpendAuthority { authority, count in
+            zcashlc_migration_restart_step(
+                authority,
+                count,
+                dbData.0,
+                dbData.1,
+                account.id,
+                networkType.networkId,
+                migrationUpgradeGateBypass.isBypassed
+            )
+        }
 
         // NULL is the error sentinel: a restart that waits for the network upgrade is a success
         // whose outcome carries no schedule.
@@ -2683,25 +2812,33 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
         // (the rebuilt transfer awaits its signature for the PCZT ceremony to complete).
         let schedulePtr: UnsafeMutablePointer<FfiMigrationSchedule>?
         if let usk {
-            schedulePtr = zcashlc_migration_refresh_stale_transfers(
-                dbData.0,
-                dbData.1,
-                account.id,
-                networkType.networkId,
-                usk.bytes,
-                UInt(usk.bytes.count),
-                migrationUpgradeGateBypass.isBypassed
-            )
+            schedulePtr = withSpendAuthority { authority, count in
+                zcashlc_migration_refresh_stale_transfers(
+                    authority,
+                    count,
+                    dbData.0,
+                    dbData.1,
+                    account.id,
+                    networkType.networkId,
+                    usk.bytes,
+                    UInt(usk.bytes.count),
+                    migrationUpgradeGateBypass.isBypassed
+                )
+            }
         } else {
-            schedulePtr = zcashlc_migration_refresh_stale_transfers(
-                dbData.0,
-                dbData.1,
-                account.id,
-                networkType.networkId,
-                nil,
-                0,
-                migrationUpgradeGateBypass.isBypassed
-            )
+            schedulePtr = withSpendAuthority { authority, count in
+                zcashlc_migration_refresh_stale_transfers(
+                    authority,
+                    count,
+                    dbData.0,
+                    dbData.1,
+                    account.id,
+                    networkType.networkId,
+                    nil,
+                    0,
+                    migrationUpgradeGateBypass.isBypassed
+                )
+            }
         }
 
         // NULL is an unambiguous error sentinel here: every legitimate outcome — nothing stored,
@@ -2732,14 +2869,18 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
         for schedule: MigrationSchedule,
         for account: AccountUUID
     ) async throws -> [MigrationUnsignedTransferPczt] {
-        let pcztsPtr = zcashlc_migration_create_unsigned_note_split_pczts(
-            dbData.0,
-            dbData.1,
-            account.id,
-            networkType.networkId,
-            schedule.proposalHandle,
-            migrationUpgradeGateBypass.isBypassed
-        )
+        let pcztsPtr = withSpendAuthority { authority, count in
+            zcashlc_migration_create_unsigned_note_split_pczts(
+                authority,
+                count,
+                dbData.0,
+                dbData.1,
+                account.id,
+                networkType.networkId,
+                schedule.proposalHandle,
+                migrationUpgradeGateBypass.isBypassed
+            )
+        }
 
         guard let pcztsPtr else {
             throw migrationRoutedError(
@@ -2787,17 +2928,21 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
         let preparedPtr = ids.withUnsafeBufferPointer { idsPtr in
             pcztPointers.withUnsafeBufferPointer { pcztsPtr in
                 pcztLens.withUnsafeBufferPointer { lensPtr in
-                    zcashlc_migration_store_signed_note_split_pczts(
-                        dbData.0,
-                        dbData.1,
-                        account.id,
-                        networkType.networkId,
-                        idsPtr.baseAddress,
-                        UInt(idsPtr.count),
-                        pcztsPtr.baseAddress,
-                        lensPtr.baseAddress,
-                        migrationUpgradeGateBypass.isBypassed
-                    )
+                    withSpendAuthority { authority, count in
+                        zcashlc_migration_store_signed_note_split_pczts(
+                            authority,
+                            count,
+                            dbData.0,
+                            dbData.1,
+                            account.id,
+                            networkType.networkId,
+                            idsPtr.baseAddress,
+                            UInt(idsPtr.count),
+                            pcztsPtr.baseAddress,
+                            lensPtr.baseAddress,
+                            migrationUpgradeGateBypass.isBypassed
+                        )
+                    }
                 }
             }
         }
@@ -2825,14 +2970,18 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
         for schedule: MigrationSchedule,
         for account: AccountUUID
     ) async throws -> [MigrationUnsignedTransferPczt] {
-        let pcztsPtr = zcashlc_migration_create_unsigned_transfer_pczts(
-            dbData.0,
-            dbData.1,
-            account.id,
-            networkType.networkId,
-            schedule.proposalHandle,
-            migrationUpgradeGateBypass.isBypassed
-        )
+        let pcztsPtr = withSpendAuthority { authority, count in
+            zcashlc_migration_create_unsigned_transfer_pczts(
+                authority,
+                count,
+                dbData.0,
+                dbData.1,
+                account.id,
+                networkType.networkId,
+                schedule.proposalHandle,
+                migrationUpgradeGateBypass.isBypassed
+            )
+        }
 
         guard let pcztsPtr else {
             throw migrationRoutedError(
@@ -2881,17 +3030,21 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
         let success = ids.withUnsafeBufferPointer { idsPtr in
             pcztPointers.withUnsafeBufferPointer { pcztsPtr in
                 pcztLens.withUnsafeBufferPointer { lensPtr in
-                    zcashlc_migration_store_signed_schedule_pczts(
-                        dbData.0,
-                        dbData.1,
-                        account.id,
-                        networkType.networkId,
-                        idsPtr.baseAddress,
-                        UInt(idsPtr.count),
-                        pcztsPtr.baseAddress,
-                        lensPtr.baseAddress,
-                        migrationUpgradeGateBypass.isBypassed
-                    )
+                    withSpendAuthority { authority, count in
+                        zcashlc_migration_store_signed_schedule_pczts(
+                            authority,
+                            count,
+                            dbData.0,
+                            dbData.1,
+                            account.id,
+                            networkType.networkId,
+                            idsPtr.baseAddress,
+                            UInt(idsPtr.count),
+                            pcztsPtr.baseAddress,
+                            lensPtr.baseAddress,
+                            migrationUpgradeGateBypass.isBypassed
+                        )
+                    }
                 }
             }
         }
@@ -3445,7 +3598,9 @@ extension FfiBalance {
             spendableValue: Zatoshi(self.spendable_value),
             changePendingConfirmation: Zatoshi(self.change_pending_confirmation),
             valuePendingSpendability: Zatoshi(self.value_pending_spendability),
-            lockedValue: Zatoshi(self.locked_value)
+            lockedValue: Zatoshi(self.locked_value),
+            watchOnlyValue: Zatoshi(self.watch_only_value),
+            uneconomicValue: Zatoshi(self.uneconomic_value)
         )
     }
 }
@@ -3459,11 +3614,18 @@ extension FfiAccountBalance {
 
     /// Converts an [`FfiAccountBalance`] into a [`AccountBalance`].
     func toAccountBalance() -> AccountBalance {
-        .init(
+        var scripts: [TransparentAddress: PoolBalance] = [:]
+        for index in 0 ..< Int(script_balances_len) {
+            let script = script_balances.advanced(by: index).pointee
+            scripts[TransparentAddress(validatedEncoding: String(cString: script.address))] = script.balance.toPoolBalance()
+        }
+        return .init(
             saplingBalance: self.sapling_balance.toPoolBalance(),
             orchardBalance: self.orchard_balance.toPoolBalance(),
             ironwoodBalance: self.ironwood_balance.toPoolBalance(),
-            unshielded: Zatoshi(self.unshielded)
+            unshielded: Zatoshi(self.unshielded),
+            unshieldedBalance: self.unshielded_balance.toPoolBalance(),
+            scriptBalances: scripts
         )
     }
 }

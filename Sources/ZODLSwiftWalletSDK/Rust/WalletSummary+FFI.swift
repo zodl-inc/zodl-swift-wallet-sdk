@@ -42,37 +42,24 @@ extension WalletSummary {
     /// is masked to zero (shifted into `valuePendingSpendability`; transparent into
     /// `awaitingResolution`) — applied while `SDKFlags.chainTipUpdated == false`, i.e. until
     /// the current run has refreshed the wallet DB chain tip. `lockedValue` passes through
-    /// unchanged: locked value is already non-spendable, so the mask has nothing to shift.
-    /// Extracted VERBATIM from `ZcashRustBackend.getWalletSummary()` so the transform has a
-    /// single, shared definition.
+    /// unchanged, as do watch-only and uneconomic value. Standalone script balances receive the
+    /// same spendable-only mask.
     func withSpendableMasked() -> WalletSummary {
         var masked = accountBalances
         masked.forEach { key, _ in
             if let accountBalance = masked[key] {
+                let unshieldedSpendable = min(
+                    accountBalance.unshieldedBalance.spendableValue,
+                    accountBalance.unshielded
+                )
                 masked[key] = AccountBalance(
-                    saplingBalance: PoolBalance(
-                        spendableValue: .zero,
-                        changePendingConfirmation: accountBalance.saplingBalance.changePendingConfirmation,
-                        valuePendingSpendability: accountBalance.saplingBalance.valuePendingSpendability
-                        + accountBalance.saplingBalance.spendableValue,
-                        lockedValue: accountBalance.saplingBalance.lockedValue
-                    ),
-                    orchardBalance: PoolBalance(
-                        spendableValue: .zero,
-                        changePendingConfirmation: accountBalance.orchardBalance.changePendingConfirmation,
-                        valuePendingSpendability: accountBalance.orchardBalance.valuePendingSpendability
-                        + accountBalance.orchardBalance.spendableValue,
-                        lockedValue: accountBalance.orchardBalance.lockedValue
-                    ),
-                    ironwoodBalance: PoolBalance(
-                        spendableValue: .zero,
-                        changePendingConfirmation: accountBalance.ironwoodBalance.changePendingConfirmation,
-                        valuePendingSpendability: accountBalance.ironwoodBalance.valuePendingSpendability
-                        + accountBalance.ironwoodBalance.spendableValue,
-                        lockedValue: accountBalance.ironwoodBalance.lockedValue
-                    ),
-                    unshielded: .zero,
-                    awaitingResolution: accountBalance.unshielded
+                    saplingBalance: accountBalance.saplingBalance.withSpendableMasked(),
+                    orchardBalance: accountBalance.orchardBalance.withSpendableMasked(),
+                    ironwoodBalance: accountBalance.ironwoodBalance.withSpendableMasked(),
+                    unshielded: accountBalance.unshielded - unshieldedSpendable,
+                    awaitingResolution: accountBalance.awaitingResolution + unshieldedSpendable,
+                    unshieldedBalance: accountBalance.unshieldedBalance.withSpendableMasked(),
+                    scriptBalances: accountBalance.scriptBalances.mapValues { $0.withSpendableMasked() }
                 )
             }
         }

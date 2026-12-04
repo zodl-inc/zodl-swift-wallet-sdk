@@ -73,8 +73,13 @@ public final class VotingRustBackend: @unchecked Sendable {
     private var handlesAwaitingFree: [OpaquePointer] = []
     /// The blocking calls running on this handle right now.
     private let calls = VotingBlockingCalls()
+    private let spendAuthority: SpendAuthorityProvider
 
-    public init() {}
+    /// Uses the same application authority as the wallet initializer. The default grants nothing.
+    /// Updating it invalidates existing sessions; reopen them before continuing.
+    public init(spendAuthority: SpendAuthorityProvider = SpendAuthorityProvider()) {
+        self.spendAuthority = spendAuthority
+    }
 
     deinit {
         if let handle {
@@ -382,7 +387,8 @@ public final class VotingRustBackend: @unchecked Sendable {
                         UInt(bindingBuffer.count),
                         torRuntime,
                         isCustomServer,
-                        epoch
+                        epoch,
+                        spendAuthority.liveAuthority.handle
                     )
                 }
             }

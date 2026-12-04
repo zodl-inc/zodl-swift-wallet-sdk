@@ -44,6 +44,7 @@ public actor SlipstreamEngine: SlipstreamTorStarting {
     private var handle: OpaquePointer?
     private let beforeBlockingFFI: @Sendable () -> Void
     private let dbURL: URL
+    private let spendAuthority: SpendAuthorityProvider
     // `server` is mutable so `switchTo(endpoint:)` can re-open the handle against
     // a different endpoint without constructing a new engine actor.
     private var server: LightWalletEndpoint
@@ -57,14 +58,23 @@ public actor SlipstreamEngine: SlipstreamTorStarting {
 
     // ── Init ───────────────────────────────────────────────────────────────────
 
-    public init(dbURL: URL, server: LightWalletEndpoint, alternates: [LightWalletEndpoint] = []) {
+    /// Uses the wallet initializer's authority for balance classification. The default is watch-only;
+    /// synchronization does not require any signing capability.
+    public init(
+        dbURL: URL,
+        server: LightWalletEndpoint,
+        alternates: [LightWalletEndpoint] = [],
+        spendAuthority: SpendAuthorityProvider = SpendAuthorityProvider()
+    ) {
         self.dbURL = dbURL
         self.server = server
         self.alternates = alternates
         self.beforeBlockingFFI = {}
+        self.spendAuthority = spendAuthority
     }
 
     init(dbURL: URL, server: LightWalletEndpoint, beforeBlockingFFI: @escaping @Sendable () -> Void) {
+        self.spendAuthority = SpendAuthorityProvider()
         self.beforeBlockingFFI = beforeBlockingFFI
         self.dbURL = dbURL
         self.server = server
@@ -379,7 +389,11 @@ public actor SlipstreamEngine: SlipstreamTorStarting {
         await acquireFFI()
         defer { releaseFFI() }
         guard let handlePtr = handle else { return nil }
-        guard let summaryPtr = zcashlc_slipstream_wallet_summary(handlePtr, confirmationsPolicy.toBackend()) else {
+        guard let summaryPtr = zcashlc_slipstream_wallet_summary(
+            handlePtr,
+            confirmationsPolicy.toBackend(),
+            spendAuthority.liveAuthority.handle
+        ) else {
             return nil
         }
         defer { zcashlc_free_wallet_summary(summaryPtr) }

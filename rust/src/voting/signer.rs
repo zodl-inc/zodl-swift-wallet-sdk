@@ -176,7 +176,10 @@ pub(super) fn sign_delegation_request(
 
     let usk = usk_from_seed(network_id, seed, account)
         .map_err(|e| internal(format!("failed to derive the account spending key: {e}")))?;
-    let ask = orchard::keys::SpendAuthorizingKey::from(usk.orchard());
+    let orchard = usk
+        .orchard()
+        .ok_or_else(|| invalid_input("The spending key has no Orchard component"))?;
+    let ask = orchard::keys::SpendAuthorizingKey::from(orchard);
 
     let signature = ask.randomize(&alpha).sign(rng, &request.sighash);
     let bytes: [u8; 64] = (&signature).into();
@@ -322,7 +325,8 @@ mod tests {
             zip32::AccountId::ZERO,
         )
         .unwrap();
-        let ask = orchard::keys::SpendAuthorizingKey::from(usk.orchard());
+        let ask =
+            orchard::keys::SpendAuthorizingKey::from(usk.orchard().expect("fixture Orchard key"));
         let rk = orchard::primitives::redpallas::VerificationKey::from(&ask.randomize(&alpha));
         let signature = orchard::primitives::redpallas::Signature::<
             orchard::primitives::redpallas::SpendAuth,
@@ -482,7 +486,8 @@ mod tests {
             zip32::AccountId::ZERO,
         )
         .unwrap();
-        let ask = orchard::keys::SpendAuthorizingKey::from(usk.orchard());
+        let ask =
+            orchard::keys::SpendAuthorizingKey::from(usk.orchard().expect("fixture Orchard key"));
         let rk = orchard::primitives::redpallas::VerificationKey::from(&ask.randomize(&alpha));
         let signature = orchard::primitives::redpallas::Signature::<
             orchard::primitives::redpallas::SpendAuth,

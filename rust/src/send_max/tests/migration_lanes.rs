@@ -116,6 +116,7 @@ fn propose_immediate(st: &mut TestWallet) -> Result<TestProposal, ClassifiedErro
             .0,
     )
     .to_zcash_address(st.network());
+    let authority = st.full_spend_authority();
     crate::propose_orchard_only_send_max(
         st.wallet_mut(),
         &network,
@@ -125,6 +126,7 @@ fn propose_immediate(st: &mut TestWallet) -> Result<TestProposal, ClassifiedErro
         MaxSpendMode::MaxSpendable,
         ConfirmationsPolicy::default(),
         CONTEXT,
+        &authority,
     )
 }
 
@@ -132,7 +134,8 @@ fn propose_immediate(st: &mut TestWallet) -> Result<TestProposal, ClassifiedErro
 fn propose_turnstile(st: &mut TestWallet) -> anyhow::Result<TestProposal> {
     let account = st.test_account().unwrap().id();
     let network = *st.network();
-    propose_orchard_to_ironwood(st.wallet_mut(), &network, account)
+    let authority = st.full_spend_authority();
+    propose_orchard_to_ironwood(st.wallet_mut(), &network, account, &authority)
 }
 
 /// A lane's error is plain `anyhow` text, as on main: no [`ClassifiedError`] reaches the report.

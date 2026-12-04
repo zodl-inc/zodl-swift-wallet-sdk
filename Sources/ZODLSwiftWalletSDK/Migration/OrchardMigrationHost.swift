@@ -72,6 +72,7 @@ actor OrchardMigrationHost {
         let dataDbURL = initializer.dataDbURL
         let fsBlockDbRoot = initializer.fsBlockDbRoot
         let spendParamsURL = initializer.spendParamsURL
+        let spendAuthority = initializer.spendAuthority
         let outputParamsURL = initializer.outputParamsURL
         let network = initializer.network
         let torDirURL = initializer.torDirURL
@@ -114,7 +115,8 @@ actor OrchardMigrationHost {
                     generalStorageURL: generalStorageURL,
                     upgradeGateBypass: upgradeGateBypass,
                     submissionHeight: submissionHeight,
-                    loggingPolicy: Initializer.LoggingPolicy.custom(logger)
+                    loggingPolicy: Initializer.LoggingPolicy.custom(logger),
+                    spendAuthority: spendAuthority
                 ),
                 sharedBroadcaster: broadcaster
             )

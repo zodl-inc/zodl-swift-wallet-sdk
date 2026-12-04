@@ -33,18 +33,18 @@ use uuid::Uuid;
 use transparent::{
     address::TransparentAddress,
     bundle::{OutPoint, TxOut},
-    keys::TransparentKeyScope,
 };
 use zcash_address::ZcashAddress;
 use zcash_client_backend::{
     address::Address,
     data_api::{
-        Account, AccountBirthday, AccountPurpose, AccountSource, CoinbaseFilter, InputSource,
-        MaxSpendMode, SeedRelevance, TransactionDataRequest, TransactionStatus,
-        TransparentKeyOrigin, WalletCommitmentTrees, WalletRead, WalletWrite, Zip32Derivation,
+        Account, AccountBirthday, AccountSource, CoinbaseFilter, InputSource, MaxSpendMode,
+        SeedRelevance, TransactionDataRequest, TransactionStatus, TransparentKeyOrigin,
+        WalletCommitmentTrees, WalletRead, WalletWrite, Zip32Derivation,
         anchor_retention::{AnchorRetention, AnchorRetentionInterval},
         chain::{CommitmentTreeRoot, scan_cached_blocks},
         scanning::ScanPriority,
+        spend_authority::SpendAuthority,
         wallet::{
             self, SignerView, SpendingKeys, create_pczt_from_proposal,
             create_proposed_transactions, decrypt_and_store_transaction,
@@ -74,6 +74,7 @@ use zcash_client_sqlite::{
     util::SystemClock,
     wallet::init::{WalletMigrationError, WalletMigrator},
 };
+use zcash_keys::keys::transparent::TransparentKeyScope;
 use zcash_primitives::{
     block::BlockHash,
     merkle_tree::HashSer,
@@ -131,6 +132,7 @@ mod retained_marks;
 mod sapling_prover;
 mod send_max;
 mod size_bound;
+mod spend_authority;
 mod tor;
 use tor::startup::*;
 mod voting;
@@ -783,6 +785,9 @@ pub unsafe extern "C" fn zcashlc_create_account(
 ///
 /// Returns the globally unique identifier for the account.
 ///
+/// `purpose` is a deprecated compatibility argument and is ignored. Derivation metadata is
+/// retained independently of authority; callers declare authority on each spend-sensitive query.
+///
 /// # Safety
 ///
 /// - `db_data` must be non-null and valid for reads for `db_data_len` bytes, and it must have an
@@ -811,7 +816,7 @@ pub unsafe extern "C" fn zcashlc_import_account_ufvk(
     treestate_len: usize,
     recover_until: i64,
     network_id: u32,
-    purpose: u32,
+    _purpose: u32,
     account_name: *const c_char,
     key_source: *const c_char,
     seed_fingerprint: *const u8,
@@ -865,21 +870,13 @@ pub unsafe extern "C" fn zcashlc_import_account_ufvk(
             .zip(hd_account_index)
             .map(|(fp, idx)| Zip32Derivation::new(fp, idx));
 
-        let purpose = match purpose {
-            0 => Ok(AccountPurpose::Spending { derivation }),
-            1 => Ok(AccountPurpose::ViewOnly),
-            _ => Err(anyhow!(
-                "Account purpose must be either 0 (Spending) or 1 (ViewOnly)"
-            )),
-        }?;
-
         let account_name = unsafe { CStr::from_ptr(account_name).to_str()? };
         let key_source = (!key_source.is_null())
             .then(|| unsafe { CStr::from_ptr(key_source).to_str() })
             .transpose()?;
 
         let account = db_data
-            .import_account_ufvk(account_name, &ufvk, &birthday, purpose, key_source)
+            .import_account_ufvk(account_name, &ufvk, &birthday, derivation, key_source)
             .map_err(|e| anyhow!("Error while initializing accounts: {}", e))?;
 
         Ok(Box::into_raw(Box::new(ffi::Uuid::new(account.id()))))
@@ -1478,8 +1475,11 @@ pub unsafe extern "C" fn zcashlc_get_verified_transparent_balance(
     address: *const c_char,
     network_id: u32,
     confirmations_policy: ffi::ConfirmationsPolicy,
+    authority: *const spend_authority::FfiAccountSpendAuthority,
+    authority_len: usize,
 ) -> i64 {
     let res = catch_panic(|| {
+        let authority = unsafe { spend_authority::from_ffi(authority, authority_len)? };
         let network = parse_network(network_id)?;
         let db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
         let addr = unsafe { CStr::from_ptr(address).to_str()? };
@@ -1496,6 +1496,7 @@ pub unsafe extern "C" fn zcashlc_get_verified_transparent_balance(
                 confirmations_policy,
                 CoinbaseFilter::AllTransparentOutputs,
                 LockFilter::Policy(&LockedInputPolicy::Exclude),
+                &authority,
             )
             .map_err(|e| anyhow!("Error while fetching verified transparent balance: {}", e))?;
         let amount = utxos
@@ -1530,8 +1531,11 @@ pub unsafe extern "C" fn zcashlc_get_verified_transparent_balance_for_account(
     network_id: u32,
     account_uuid_bytes: *const u8,
     confirmations_policy: ffi::ConfirmationsPolicy,
+    authority: *const spend_authority::FfiAccountSpendAuthority,
+    authority_len: usize,
 ) -> i64 {
     let res = catch_panic(|| {
+        let authority = unsafe { spend_authority::from_ffi(authority, authority_len)? };
         let network = parse_network(network_id)?;
         let db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
         let account_uuid = account_uuid_from_bytes(account_uuid_bytes)?;
@@ -1561,6 +1565,7 @@ pub unsafe extern "C" fn zcashlc_get_verified_transparent_balance_for_account(
                         confirmations_policy,
                         CoinbaseFilter::AllTransparentOutputs,
                         LockFilter::Policy(&LockedInputPolicy::Exclude),
+                        &authority,
                     )
                     .map_err(|e| {
                         anyhow!("Error while fetching verified transparent balance: {}", e)
@@ -1596,8 +1601,11 @@ pub unsafe extern "C" fn zcashlc_get_total_transparent_balance(
     db_data_len: usize,
     address: *const c_char,
     network_id: u32,
+    authority: *const spend_authority::FfiAccountSpendAuthority,
+    authority_len: usize,
 ) -> i64 {
     let res = catch_panic(|| {
+        let authority = unsafe { spend_authority::from_ffi(authority, authority_len)? };
         let network = parse_network(network_id)?;
         let db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
         let addr = unsafe { CStr::from_ptr(address).to_str()? };
@@ -1606,19 +1614,19 @@ pub unsafe extern "C" fn zcashlc_get_total_transparent_balance(
             .get_target_and_anchor_heights(NonZeroU32::MIN)
             .map_err(|e| anyhow!("Error while fetching target height: {}", e))?
             .context("Target height not available; scan required.")?;
-        let amount = db_data
-            .get_spendable_transparent_outputs(
-                &taddr,
+        let mut amount = Zatoshis::ZERO;
+        for account in db_data.get_account_ids()? {
+            let balances = db_data.get_transparent_balances(
+                account,
                 target,
                 wallet::ConfirmationsPolicy::new_symmetrical(NonZeroU32::MIN, true),
-                CoinbaseFilter::AllTransparentOutputs,
-                LockFilter::Policy(&LockedInputPolicy::Exclude),
-            )
-            .map_err(|e| anyhow!("Error while fetching total transparent balance: {}", e))?
-            .iter()
-            .map(|utxo| utxo.txout().value())
-            .sum::<Option<Zatoshis>>()
-            .ok_or_else(|| anyhow!("Balance overflowed MAX_MONEY."))?;
+                &authority,
+            )?;
+            if let Some((_, balance)) = balances.get(&taddr) {
+                amount = (amount + balance.total())
+                    .ok_or_else(|| anyhow!("Balance overflowed MAX_MONEY."))?;
+            }
+        }
 
         Ok(ZatBalance::from(amount).into())
     });
@@ -1645,8 +1653,11 @@ pub unsafe extern "C" fn zcashlc_get_total_transparent_balance_for_account(
     db_data_len: usize,
     network_id: u32,
     account_uuid_bytes: *const u8,
+    authority: *const spend_authority::FfiAccountSpendAuthority,
+    authority_len: usize,
 ) -> i64 {
     let res = catch_panic(|| {
+        let authority = unsafe { spend_authority::from_ffi(authority, authority_len)? };
         let network = parse_network(network_id)?;
         let db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
         let account_uuid = account_uuid_from_bytes(account_uuid_bytes)?;
@@ -1658,7 +1669,7 @@ pub unsafe extern "C" fn zcashlc_get_total_transparent_balance_for_account(
         let confirmations_policy =
             wallet::ConfirmationsPolicy::new_symmetrical(NonZeroU32::MIN, true);
         let balances = db_data
-            .get_transparent_balances(account_uuid, target, confirmations_policy)
+            .get_transparent_balances(account_uuid, target, confirmations_policy, &authority)
             .map_err(|e| {
                 anyhow!(
                     "Error while fetching transparent balances for {:?}: {}",
@@ -2182,17 +2193,20 @@ pub unsafe extern "C" fn zcashlc_get_wallet_summary(
     db_data_len: usize,
     network_id: u32,
     confirmations_policy: ffi::ConfirmationsPolicy,
+    authority: *const spend_authority::FfiAccountSpendAuthority,
+    authority_len: usize,
 ) -> *mut ffi::WalletSummary {
     let res = catch_panic(|| {
+        let authority = unsafe { spend_authority::from_ffi(authority, authority_len)? };
         let network = parse_network(network_id)?;
         let db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
         let confirmations_policy = wallet::ConfirmationsPolicy::try_from(confirmations_policy)?;
 
         match db_data
-            .get_wallet_summary(confirmations_policy)
+            .get_wallet_summary(confirmations_policy, &authority)
             .map_err(|e| anyhow!("Error while fetching wallet summary: {}", e))?
         {
-            Some(summary) => ffi::WalletSummary::some(summary),
+            Some(summary) => ffi::WalletSummary::some(summary, &network),
             None => Ok(ffi::WalletSummary::none()),
         }
     });
@@ -2243,6 +2257,7 @@ pub unsafe extern "C" fn zcashlc_suggest_scan_ranges(
                     ScanPriority::OpenAdjacent => 30,
                     ScanPriority::FoundNote => 40,
                     ScanPriority::ChainTip => 50,
+                    ScanPriority::Anchor => 55,
                     ScanPriority::Verify => 60,
                 },
             })
@@ -2797,10 +2812,13 @@ pub unsafe extern "C" fn zcashlc_propose_transfer(
     network_id: u32,
     confirmations_policy: ffi::ConfirmationsPolicy,
     size_bound: ffi::FfiTransactionSizeBound,
+    authority: *const spend_authority::FfiAccountSpendAuthority,
+    authority_len: usize,
 ) -> *mut ffi::BoxedSlice {
     const CONTEXT: &str = "propose_transfer";
 
     let res = catch_panic(|| {
+        let authority = unsafe { spend_authority::from_ffi(authority, authority_len)? };
         let network = parse_network(network_id)?;
         let size_bound = size_bound::TransactionSizeBound::try_from(size_bound)?;
         let mut db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
@@ -2874,6 +2892,7 @@ pub unsafe extern "C" fn zcashlc_propose_transfer(
             &spend_policy,
             lock_inputs,
             proposed_version,
+            &authority,
         )
         .map_err(|e| {
             debug!("{CONTEXT} failed: {e}");
@@ -2927,10 +2946,13 @@ pub unsafe extern "C" fn zcashlc_propose_send_max_transfer(
     confirmations_policy: ffi::ConfirmationsPolicy,
     orchard_only: bool,
     size_bound: ffi::FfiTransactionSizeBound,
+    authority: *const spend_authority::FfiAccountSpendAuthority,
+    authority_len: usize,
 ) -> *mut ffi::BoxedSlice {
     const CONTEXT: &str = "propose_send_max_transfer";
 
     let res = catch_panic(|| {
+        let authority = unsafe { spend_authority::from_ffi(authority, authority_len)? };
         let network = parse_network(network_id)?;
         let mut db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
 
@@ -2974,6 +2996,7 @@ pub unsafe extern "C" fn zcashlc_propose_send_max_transfer(
                 mode,
                 confirmation_policy,
                 CONTEXT,
+                &authority,
             )?
         } else {
             let request = send_max::SendMaxRequest {
@@ -2985,7 +3008,14 @@ pub unsafe extern "C" fn zcashlc_propose_send_max_transfer(
                 size_bound: size_bound::TransactionSizeBound::try_from(size_bound)?,
             };
 
-            send_max::propose(&mut db_data, &network, account_uuid, request, CONTEXT)?
+            send_max::propose(
+                &mut db_data,
+                &network,
+                account_uuid,
+                request,
+                CONTEXT,
+                &authority,
+            )?
         };
 
         let encoded = Proposal::from_standard_proposal(&proposal).encode_to_vec();
@@ -3012,6 +3042,7 @@ pub(crate) fn propose_orchard_only_send_max<DbT, P>(
     mode: MaxSpendMode,
     confirmation_policy: wallet::ConfirmationsPolicy,
     context: &'static str,
+    authority: &SpendAuthority<<DbT as InputSource>::AccountId>,
 ) -> Result<send_max::SendMaxProposal<<DbT as InputSource>::NoteRef>, ClassifiedError>
 where
     DbT: WalletWrite + InputSource<Error = <DbT as WalletRead>::Error>,
@@ -3035,6 +3066,7 @@ where
         confirmation_policy,
         &locked_input_policy,
         lock_inputs,
+        authority,
     )
     .map_err(|e| {
         debug!("{context} failed: {e}");
@@ -3069,14 +3101,21 @@ pub unsafe extern "C" fn zcashlc_propose_orchard_to_ironwood_migration(
     db_data_len: usize,
     account_uuid_bytes: *const u8,
     network_id: u32,
+    authority: *const spend_authority::FfiAccountSpendAuthority,
+    authority_len: usize,
 ) -> *mut ffi::BoxedSlice {
     let res = catch_panic(|| {
+        let authority = unsafe { spend_authority::from_ffi(authority, authority_len)? };
         let network = parse_network(network_id)?;
         let mut db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
         let account_uuid = account_uuid_from_bytes(account_uuid_bytes)?;
 
-        let proposal =
-            migration_turnstile::propose_orchard_to_ironwood(&mut db_data, &network, account_uuid)?;
+        let proposal = migration_turnstile::propose_orchard_to_ironwood(
+            &mut db_data,
+            &network,
+            account_uuid,
+            &authority,
+        )?;
 
         let encoded = Proposal::from_standard_proposal(&proposal).encode_to_vec();
         Ok(ffi::BoxedSlice::some(encoded))
@@ -3116,10 +3155,13 @@ pub unsafe extern "C" fn zcashlc_propose_transfer_from_uri(
     network_id: u32,
     confirmations_policy: ffi::ConfirmationsPolicy,
     size_bound: ffi::FfiTransactionSizeBound,
+    authority: *const spend_authority::FfiAccountSpendAuthority,
+    authority_len: usize,
 ) -> *mut ffi::BoxedSlice {
     const CONTEXT: &str = "propose_transfer_from_uri";
 
     let res = catch_panic(|| {
+        let authority = unsafe { spend_authority::from_ffi(authority, authority_len)? };
         let network = parse_network(network_id)?;
         let size_bound = size_bound::TransactionSizeBound::try_from(size_bound)?;
         let mut db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
@@ -3156,6 +3198,7 @@ pub unsafe extern "C" fn zcashlc_propose_transfer_from_uri(
             &spend_policy,
             lock_inputs,
             proposed_version,
+            &authority,
         )
         .map_err(|e| {
             debug!("{CONTEXT} failed: {e}");
@@ -3377,8 +3420,11 @@ pub unsafe extern "C" fn zcashlc_propose_shielding(
     transparent_receiver: *const c_char,
     network_id: u32,
     confirmations_policy: ffi::ConfirmationsPolicy,
+    authority: *const spend_authority::FfiAccountSpendAuthority,
+    authority_len: usize,
 ) -> *mut ffi::BoxedSlice {
     let res = catch_panic(|| {
+        let authority = unsafe { spend_authority::from_ffi(authority, authority_len)? };
         let network = parse_network(network_id)?;
         let mut db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
 
@@ -3432,7 +3478,12 @@ pub unsafe extern "C" fn zcashlc_propose_shielding(
             })
             .and_then(|target_height| {
                 db_data
-                    .get_transparent_balances(account_uuid, target_height, confirmations_policy)
+                    .get_transparent_balances(
+                        account_uuid,
+                        target_height,
+                        confirmations_policy,
+                        &authority,
+                    )
                     .map_err(|e| {
                         anyhow!(
                             "Error while fetching transparent balances for {:?}: {}",
@@ -3504,6 +3555,7 @@ pub unsafe extern "C" fn zcashlc_propose_shielding(
             confirmations_policy,
             CoinbaseFilter::AllTransparentOutputs,
             lock_inputs,
+            &authority,
         )
         .map_err(|e| anyhow!("Error while shielding transaction: {}", e))?;
 
@@ -3665,10 +3717,13 @@ pub unsafe extern "C" fn zcashlc_create_proposed_transactions(
     network_id: u32,
     ovk_policy: u32,
     size_bound: ffi::FfiTransactionSizeBound,
+    authority: *const spend_authority::FfiAccountSpendAuthority,
+    authority_len: usize,
 ) -> *mut ffi::TxIds {
     const CONTEXT: &str = "create_proposed_transactions";
 
     let res = catch_panic(|| {
+        let authority = unsafe { spend_authority::from_ffi(authority, authority_len)? };
         let network = parse_network(network_id)?;
         let size_bound = size_bound::TransactionSizeBound::try_from(size_bound)?;
         let mut db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
@@ -3698,6 +3753,10 @@ pub unsafe extern "C" fn zcashlc_create_proposed_transactions(
         let proposal = proposal_proto.try_into_standard_proposal(&network, &db_data)?;
         size_bound::enforce(&proposal, &network, &size_bound, CONTEXT)?;
         let usk = unsafe { decode_usk(usk_ptr, usk_len) }?;
+        let account = db_data
+            .get_account_for_ufvk(&usk.to_unified_full_viewing_key())?
+            .ok_or_else(|| anyhow!("The spending key does not identify a wallet account"))?;
+        spend_authority::require_proposal(&proposal, account.id(), &authority, &db_data)?;
         let expiry_height = requested_expiry_height(&network, &db_data, &proposal);
 
         let txids = create_proposed_transactions::<_, _, Infallible, _, Infallible, _>(
@@ -3822,8 +3881,11 @@ pub unsafe extern "C" fn zcashlc_create_pczt_from_proposal(
     proposal_len: usize,
     account_uuid_bytes: *const u8,
     size_bound: ffi::FfiTransactionSizeBound,
+    authority: *const spend_authority::FfiAccountSpendAuthority,
+    authority_len: usize,
 ) -> *mut ffi::BoxedSlice {
     let res = catch_panic(|| {
+        let authority = unsafe { spend_authority::from_ffi(authority, authority_len)? };
         let network = parse_network(network_id)?;
         let size_bound = size_bound::TransactionSizeBound::try_from(size_bound)?;
         let mut db_data = unsafe { wallet_db(system_rng(), db_data, db_data_len, network)? };
@@ -3840,6 +3902,7 @@ pub unsafe extern "C" fn zcashlc_create_pczt_from_proposal(
         )?;
 
         let account_uuid = account_uuid_from_bytes(account_uuid_bytes)?;
+        spend_authority::require_proposal(&proposal, account_uuid, &authority, &db_data)?;
 
         if proposal.steps().len() == 1 {
             let target_expiry_height = requested_expiry_height(&network, &db_data, &proposal);
@@ -7062,6 +7125,7 @@ pub extern "C" fn zcashlc_set_custom_network(
         nu6_2: height(nu6_2),
         nu6_3: height(nu6_3),
         nu7: height(nu7),
+        nu8: None,
     };
 
     match CUSTOM_PARAMS.write() {
@@ -7256,6 +7320,7 @@ mod tests {
                 nu6_2: height,
                 nu6_3: height,
                 nu7: height,
+                nu8: None,
             },
         };
         assert_eq!(
@@ -7483,7 +7548,7 @@ mod tests {
     fn a_ledger_tag_selects_a_single_change_output() {
         for tag in ["ledger", "Ledger", "LEDGER"] {
             let source = AccountSource::Imported {
-                purpose: AccountPurpose::ViewOnly,
+                derivation: None,
                 key_source: Some(tag.to_string()),
             };
             let policy = change_split_policy(Some(&source));
@@ -7507,7 +7572,7 @@ mod tests {
     #[test]
     fn every_other_account_keeps_the_note_splitting_policy() {
         let tagged = |key_source: Option<&str>| AccountSource::Imported {
-            purpose: AccountPurpose::ViewOnly,
+            derivation: None,
             key_source: key_source.map(str::to_string),
         };
         let sources = [
@@ -7737,13 +7802,8 @@ mod tests {
         ) -> Result<zcash_client_sqlite::wallet::Account, SqliteClientError> {
             let ufvk = UnifiedFullViewingKey::decode(&TestNetwork, encoding)
                 .expect("the test UFVK decodes");
-            self.db.import_account_ufvk(
-                "overlap",
-                &ufvk,
-                &overlap_birthday(),
-                AccountPurpose::ViewOnly,
-                None,
-            )
+            self.db
+                .import_account_ufvk("overlap", &ufvk, &overlap_birthday(), None, None)
         }
 
         /// Asks [`zcashlc_find_account_key_overlap`] what importing `encoding` would do.
@@ -9026,6 +9086,10 @@ pub struct SlipstreamHandle {
 /// elapsed. While Syncing between boundaries the cache is served as-is: this is the T5.5
 /// no-walk-while-scanning invariant, now engine-owned.
 struct SummaryCacheEntry {
+    /// Identity and revision of the authority used for this walk.
+    authority_key: (usize, u64),
+    /// Retains the identity so an allocator cannot reuse its address for a different provider.
+    authority_state: spend_authority::SharedAuthority,
     captured_at: std::time::Instant,
     ranges_completed: u64,
     state: u8,
@@ -10575,7 +10639,8 @@ fn serve_wallet_summary(
 ///   spend is scanned). The replacement is the engine-owned `ext_slipstream_v_recovery_balance`
 ///   (Σ of FINAL, reconciled tx deltas — never over-shows, converges to the true total),
 ///   surfaced per the SDK's field-validated Direction-B mapping: the whole clamped net as
-///   orchard spendable, everything else zero. Progress/heights fields pass through.
+///   watch-only value in the active Orchard-family pool, everything else zero.
+///   Progress/heights fields pass through.
 ///
 /// Returns null on error; a summary with `fully_scanned_height == -1` when the wallet has
 /// no balance data yet.
@@ -10586,13 +10651,21 @@ fn serve_wallet_summary(
 ///   has not previously been freed, and must not be passed to two FFI calls at once.
 /// - Call [`zcashlc_free_wallet_summary`] to free the memory associated with the returned
 ///   pointer when done using it.
+/// - `authority` must point to a live `SpendAuthorityHandle` for the duration of the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn zcashlc_slipstream_wallet_summary(
     handle: *const SlipstreamHandle,
     confirmations_policy: ffi::ConfirmationsPolicy,
+    authority: *const spend_authority::SpendAuthorityHandle,
 ) -> *mut ffi::WalletSummary {
     let handle = AssertUnwindSafe(handle);
     let res = catch_panic(|| {
+        let shared_authority = unsafe { spend_authority::shared(authority)? };
+        let (revision, authority) = shared_authority
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let authority_key = (std::sync::Arc::as_ptr(&shared_authority) as usize, revision);
         let handle = unsafe { handle.as_ref() }.ok_or_else(|| anyhow!("null handle"))?;
         let network = handle.inner.network;
         let db_path = handle.inner.wallet_db_path.clone();
@@ -10616,13 +10689,18 @@ pub unsafe extern "C" fn zcashlc_slipstream_wallet_summary(
                 .summary_cache
                 .lock()
                 .unwrap_or_else(|p| p.into_inner());
-            guard.as_ref().map(|e| SummaryCacheEntry {
-                captured_at: e.captured_at,
-                ranges_completed: e.ranges_completed,
-                state: e.state,
-                summary: e.summary.clone(),
-                walked_while_recovering: e.walked_while_recovering,
-            })
+            guard
+                .as_ref()
+                .filter(|e| e.authority_key == authority_key)
+                .map(|e| SummaryCacheEntry {
+                    authority_key,
+                    authority_state: std::sync::Arc::clone(&e.authority_state),
+                    captured_at: e.captured_at,
+                    ranges_completed: e.ranges_completed,
+                    state: e.state,
+                    summary: e.summary.clone(),
+                    walked_while_recovering: e.walked_while_recovering,
+                })
         };
 
         // [#1806 / C1] Resolve the served summary AND the recovery state its walk ran under, so a
@@ -10648,13 +10726,15 @@ pub unsafe extern "C" fn zcashlc_slipstream_wallet_summary(
                 };
                 let policy = wallet::ConfirmationsPolicy::try_from(confirmations_policy)?;
                 let walked = db_data
-                    .get_wallet_summary(policy)
+                    .get_wallet_summary(policy, &authority)
                     .map_err(|e| anyhow!("Error while fetching wallet summary: {}", e))?;
                 let recovering_at = snap.is_recovering == 1;
                 *handle
                     .summary_cache
                     .lock()
                     .unwrap_or_else(|p| p.into_inner()) = Some(SummaryCacheEntry {
+                    authority_key,
+                    authority_state: std::sync::Arc::clone(&shared_authority),
                     captured_at: std::time::Instant::now(),
                     ranges_completed: snap.ranges_completed,
                     state: snap.state,
@@ -10677,6 +10757,8 @@ pub unsafe extern "C" fn zcashlc_slipstream_wallet_summary(
                     let inflight = std::sync::Arc::clone(&handle.summary_refresh_inflight);
                     let thread_db_path = db_path.clone();
                     let thread_policy = confirmations_policy;
+                    let thread_authority = authority.clone();
+                    let thread_shared_authority = std::sync::Arc::clone(&shared_authority);
                     let (ranges_at, state_at, recovering_at) =
                         (snap.ranges_completed, snap.state, snap.is_recovering == 1);
                     std::thread::spawn(move || {
@@ -10695,7 +10777,7 @@ pub unsafe extern "C" fn zcashlc_slipstream_wallet_summary(
                             let policy =
                                 wallet::ConfirmationsPolicy::try_from(thread_policy)?;
                             db_data
-                                .get_wallet_summary(policy)
+                                .get_wallet_summary(policy, &thread_authority)
                                 .map_err(|e| anyhow!("summary refresh: {}", e))
                         };
                         // [#1806] Store the whole walked Option: a refresh that walks to None
@@ -10705,6 +10787,8 @@ pub unsafe extern "C" fn zcashlc_slipstream_wallet_summary(
                         if let Ok(walked) = walk() {
                             *cache.lock().unwrap_or_else(|p| p.into_inner()) =
                                 Some(SummaryCacheEntry {
+                                    authority_key,
+                                    authority_state: thread_shared_authority,
                                     captured_at: std::time::Instant::now(),
                                     ranges_completed: ranges_at,
                                     state: state_at,
@@ -10763,7 +10847,7 @@ pub unsafe extern "C" fn zcashlc_slipstream_wallet_summary(
             &db_path,
             &handle.recovery_nets_cache,
             || match resolved {
-                Some(s) => ffi::WalletSummary::some(s),
+                Some(s) => ffi::WalletSummary::some(s, &network),
                 None => Ok(ffi::WalletSummary::none()),
             },
         )?;
@@ -11306,6 +11390,7 @@ mod slipstream_anchor_retention_tests {
             nu6_2: None,
             nu6_3: None,
             nu7: None,
+            nu8: None,
         };
         assert_eq!(slipstream_anchor_retention_floor(&no_nu63), None);
     }

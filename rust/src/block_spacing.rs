@@ -197,6 +197,7 @@ mod tests {
             nu6_2: one,
             nu6_3: one,
             nu7: nu7.map(h),
+            nu8: None,
         }
     }
 

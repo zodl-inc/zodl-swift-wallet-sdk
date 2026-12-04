@@ -16,6 +16,10 @@ public struct PoolBalance: Equatable {
     /// value still belongs to the account — it is part of `total()` — it just cannot be selected
     /// for spending until it is unlocked.
     public let lockedValue: Zatoshi
+    /// Value the application's declared authority cannot sign for. Included in `total()`.
+    public let watchOnlyValue: Zatoshi
+    /// Value at or below the marginal fee. Excluded from `total()`, matching librustzcash.
+    public let uneconomicValue: Zatoshi
 
     static let zero = PoolBalance(
         spendableValue: .zero,
@@ -28,16 +32,44 @@ public struct PoolBalance: Equatable {
         spendableValue: Zatoshi,
         changePendingConfirmation: Zatoshi,
         valuePendingSpendability: Zatoshi,
-        lockedValue: Zatoshi = .zero
+        lockedValue: Zatoshi = .zero,
+        watchOnlyValue: Zatoshi = .zero,
+        uneconomicValue: Zatoshi = .zero
     ) {
         self.spendableValue = spendableValue
         self.changePendingConfirmation = changePendingConfirmation
         self.valuePendingSpendability = valuePendingSpendability
         self.lockedValue = lockedValue
+        self.watchOnlyValue = watchOnlyValue
+        self.uneconomicValue = uneconomicValue
     }
 
     public func total() -> Zatoshi {
-        self.spendableValue + self.changePendingConfirmation + self.valuePendingSpendability + self.lockedValue
+        self.spendableValue + self.changePendingConfirmation + self.valuePendingSpendability
+            + self.lockedValue + self.watchOnlyValue
+    }
+
+    /// Moves only spendable value into pending spendability without changing the total.
+    func withSpendableMasked() -> PoolBalance {
+        PoolBalance(
+            spendableValue: .zero,
+            changePendingConfirmation: changePendingConfirmation,
+            valuePendingSpendability: valuePendingSpendability + spendableValue,
+            lockedValue: lockedValue,
+            watchOnlyValue: watchOnlyValue,
+            uneconomicValue: uneconomicValue
+        )
+    }
+
+    /// Conservatively preserves value when no balance classified under the current authority is available.
+    func asWatchOnly() -> PoolBalance {
+        PoolBalance(
+            spendableValue: .zero,
+            changePendingConfirmation: .zero,
+            valuePendingSpendability: .zero,
+            watchOnlyValue: total(),
+            uneconomicValue: uneconomicValue
+        )
     }
 }
 
@@ -49,6 +81,11 @@ public struct AccountBalance: Equatable {
     /// lightwalletd (live on the public Ironwood testnet).
     public let ironwoodBalance: PoolBalance
     public let unshielded: Zatoshi
+    /// Non-script transparent funds, including watch-only value. Its total is represented by
+    /// `unshielded + awaitingResolution`; do not add this breakdown to those fields again.
+    public let unshieldedBalance: PoolBalance
+    /// Standalone P2SH balances, excluded from `unshielded`, `awaitingResolution`, and shielded pools.
+    public let scriptBalances: [TransparentAddress: PoolBalance]
 
     /// This field is reserved for special operations.
     /// Its current use relates to the time period when the chain tip has not yet been updated, and an attempt would otherwise be made to shield transparent funds.
@@ -69,13 +106,21 @@ public struct AccountBalance: Equatable {
         orchardBalance: PoolBalance,
         ironwoodBalance: PoolBalance = .zero,
         unshielded: Zatoshi,
-        awaitingResolution: Zatoshi = .zero
+        awaitingResolution: Zatoshi = .zero,
+        unshieldedBalance: PoolBalance? = nil,
+        scriptBalances: [TransparentAddress: PoolBalance] = [:]
     ) {
         self.saplingBalance = saplingBalance
         self.orchardBalance = orchardBalance
         self.ironwoodBalance = ironwoodBalance
         self.unshielded = unshielded
         self.awaitingResolution = awaitingResolution
+        self.unshieldedBalance = unshieldedBalance ?? PoolBalance(
+            spendableValue: unshielded,
+            changePendingConfirmation: .zero,
+            valuePendingSpendability: awaitingResolution
+        )
+        self.scriptBalances = scriptBalances
     }
 
     /// The spendable value summed across every shielded pool (Sapling, Orchard,
@@ -85,10 +130,36 @@ public struct AccountBalance: Equatable {
         saplingBalance.spendableValue + orchardBalance.spendableValue + ironwoodBalance.spendableValue
     }
 
-    /// The total value (spendable + pending change + pending spendability + locked) summed
-    /// across every shielded pool.
+    /// The economically relevant total, including locked and watch-only value, across shielded
+    /// pools only. Transparent and standalone script balances are excluded.
     public func shieldedTotal() -> Zatoshi {
         saplingBalance.total() + orchardBalance.total() + ironwoodBalance.total()
+    }
+
+    /// The economically relevant total across shielded, transparent, and standalone script funds.
+    /// Includes locked and watch-only value; excludes uneconomic value.
+    public func total() -> Zatoshi {
+        scriptBalances.values.reduce(shieldedTotal() + unshielded + awaitingResolution) { $0 + $1.total() }
+    }
+
+    /// Value not authorized by the application across all pools and standalone scripts.
+    public var watchOnlyValue: Zatoshi {
+        scriptBalances.values.reduce(
+            saplingBalance.watchOnlyValue + orchardBalance.watchOnlyValue
+                + ironwoodBalance.watchOnlyValue + unshieldedBalance.watchOnlyValue
+        ) { $0 + $1.watchOnlyValue }
+    }
+
+    func asWatchOnly() -> AccountBalance {
+        AccountBalance(
+            saplingBalance: saplingBalance.asWatchOnly(),
+            orchardBalance: orchardBalance.asWatchOnly(),
+            ironwoodBalance: ironwoodBalance.asWatchOnly(),
+            unshielded: unshielded,
+            awaitingResolution: awaitingResolution,
+            unshieldedBalance: unshieldedBalance.asWatchOnly(),
+            scriptBalances: scriptBalances.mapValues { $0.asWatchOnly() }
+        )
     }
 
     /// The change pending confirmation, summed across every shielded pool.

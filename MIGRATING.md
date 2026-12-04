@@ -1,5 +1,25 @@
 # Migrating from previous versions to _Unreleased_
 
+## Caller-supplied spending authority
+
+Account metadata and UFVK imports no longer determine whether funds are spendable. Replace reliance
+on `AccountPurpose.spending` with a shared `SpendAuthorityProvider`:
+
+```swift
+let authority = SpendAuthorityProvider()
+// Pass `spendAuthority: authority` to Initializer and VotingRustBackend.
+authority.update(SpendAuthority(accounts: [accountUUID: [.orchard, .ironwood]]))
+```
+
+Declare only pools the application's software or external signer can sign for. No declaration
+means watch-only. Neither legacy purpose value grants authority; both retain derivation metadata.
+Voting and Ledger signing sessions must be reopened after updating the provider.
+
+`shieldedTotal()` remains shielded-only. For the complete economically relevant account balance use
+`AccountBalance.total()`, which includes transparent and standalone script funds exactly once.
+Do not add `unshieldedBalance.total()` to `unshielded`: it is a breakdown of the same funds.
+See `docs/SPEND_AUTHORITY.md` for masking and recovery behavior.
+
 ## ARM64-only platform support
 
 The FFI XCFramework previously included x86_64 macOS and iOS simulator binaries. It now

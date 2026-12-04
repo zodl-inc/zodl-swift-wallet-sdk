@@ -272,6 +272,7 @@ mod tests {
                         nu6_2: genesis,
                         nu6_3: genesis,
                         nu7: None,
+                        nu8: None,
                     },
                 }
             }
@@ -299,6 +300,7 @@ mod tests {
                 nu6_2: at(NetworkUpgrade::Nu6_2),
                 nu6_3: Some(BlockHeight::from_u32(nu6_3)),
                 nu7: at(NetworkUpgrade::Nu7),
+                nu8: None,
             },
         }
     }

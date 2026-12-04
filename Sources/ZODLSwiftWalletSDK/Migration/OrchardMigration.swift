@@ -87,6 +87,8 @@ actor OrchardMigration {
         /// The holder of the NU7 network-upgrade gate's bypass, which this migration's backend reads
         /// on every gated FFI call. The host passes the one it shares with every migration it builds.
         let upgradeGateBypass: MigrationUpgradeGateBypass
+        /// The application's signing capabilities, shared with the synchronizer.
+        let spendAuthority: SpendAuthorityProvider
         /// Reads the latest block height of the synchronizer's own lightwalletd server, for the one
         /// submission check that has no connection of its own to read it on: a preparation retrieved
         /// with ``OrchardMigration/takePreparation(byTxid:)`` is submitted by the host, possibly to
@@ -125,7 +127,8 @@ actor OrchardMigration {
             generalStorageURL: URL,
             upgradeGateBypass: MigrationUpgradeGateBypass,
             submissionHeight: @escaping @Sendable (_ txid: Data) async throws -> BlockHeight,
-            loggingPolicy: Initializer.LoggingPolicy = Initializer.LoggingPolicy.default(.debug)
+            loggingPolicy: Initializer.LoggingPolicy = Initializer.LoggingPolicy.default(.debug),
+            spendAuthority: SpendAuthorityProvider = SpendAuthorityProvider()
         ) {
             self.dataDbURL = dataDbURL
             self.fsBlockDbRoot = fsBlockDbRoot
@@ -136,6 +139,7 @@ actor OrchardMigration {
             self.torDirURL = torDirURL
             self.generalStorageURL = generalStorageURL
             self.upgradeGateBypass = upgradeGateBypass
+            self.spendAuthority = spendAuthority
             self.submissionHeight = submissionHeight
             self.loggingPolicy = loggingPolicy
         }
@@ -241,7 +245,8 @@ actor OrchardMigration {
             // Migration welding calls are data-db operations that never consult these flags; the
             // dedicated broadcaster owns all migration networking.
             sdkFlags: SDKFlags(torEnabled: false, exchangeRateEnabled: false),
-            migrationUpgradeGateBypass: config.upgradeGateBypass
+            migrationUpgradeGateBypass: config.upgradeGateBypass,
+            spendAuthority: config.spendAuthority
         )
         let accountUUID = config.accountUUID
         let now: @Sendable () -> Date = { Date() }

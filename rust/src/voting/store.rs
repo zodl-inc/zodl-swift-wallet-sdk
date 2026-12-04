@@ -577,6 +577,7 @@ mod tests {
     use super::*;
     use crate::voting::route::SdkRoute;
     use crate::voting::session::VotingSession;
+    use crate::voting::test_support::voting_authority;
     use crate::voting::test_support::{
         hex_round_id, open_memory_store, synthetic_binding, synthetic_round_params,
         synthetic_session_inputs, temp_wallet_db_with_account,
@@ -1584,6 +1585,7 @@ mod tests {
             synthetic_binding(1, None),
             SdkRoute::direct(),
             1,
+            voting_authority(&account_uuid),
         )
         .expect("open");
 

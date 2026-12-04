@@ -94,6 +94,19 @@ pub struct VotingSessionHandle {
 /// call has taken its reference is safe, and is what
 /// [`zcashlc_voting_session_free`] documents.
 unsafe fn session_from_ptr(ptr: *mut VotingSessionHandle) -> anyhow::Result<Arc<VotingSession>> {
+    let session = unsafe { session_from_ptr_unchecked(ptr) }?;
+    session.require_authority()?;
+    Ok(session)
+}
+
+/// Reads the live handle for cancellation, which remains available after authority revocation.
+///
+/// # Safety
+///
+/// The pointer follows [`session_from_ptr`]'s contract.
+unsafe fn session_from_ptr_unchecked(
+    ptr: *mut VotingSessionHandle,
+) -> anyhow::Result<Arc<VotingSession>> {
     unsafe { ptr.as_ref() }
         .map(|handle| Arc::clone(&handle.session))
         .ok_or_else(|| invalid_input("VotingSessionHandle is null"))
@@ -180,6 +193,7 @@ struct ProofStatusResponse {
 /// # Safety
 ///
 /// - `db` must be a valid, non-null `VotingDatabaseHandle` pointer.
+/// - `authority` must point to a live `SpendAuthorityHandle` for the duration of the call.
 /// - Each `(ptr, len)` byte argument follows the [`bytes_from_ptr`] contract.
 /// - `tor`, when non-null, must point to a live `TorRuntime` returned by a
 ///   `zcashlc_*` method and not yet freed. It is borrowed for this call only;
@@ -214,6 +228,7 @@ pub unsafe extern "C" fn zcashlc_voting_session_open(
     tor: *const crate::tor::TorRuntime,
     is_custom_server: bool,
     epoch: u64,
+    authority: *const crate::spend_authority::SpendAuthorityHandle,
 ) -> *mut VotingSessionHandle {
     let db = AssertUnwindSafe(db);
     let tor = AssertUnwindSafe(tor);
@@ -240,7 +255,8 @@ pub unsafe extern "C" fn zcashlc_voting_session_open(
             handle.network,
             &endpoints,
         )?;
-        let session = VotingSession::open(handle, inputs, binding, route, epoch)?;
+        let authority = unsafe { crate::spend_authority::shared(authority) }?;
+        let session = VotingSession::open(handle, inputs, binding, route, epoch, authority)?;
         Ok(Box::into_raw(Box::new(VotingSessionHandle {
             session: Arc::new(session),
         })))
@@ -691,7 +707,7 @@ pub unsafe extern "C" fn zcashlc_voting_session_track_shares(
 pub unsafe extern "C" fn zcashlc_voting_session_cancel(session: *mut VotingSessionHandle) {
     let session = AssertUnwindSafe(session);
     let res = catch_panic(|| {
-        unsafe { session_from_ptr(*session) }?.cancel();
+        unsafe { session_from_ptr_unchecked(*session) }?.cancel();
         Ok(())
     });
     unwrap_exc_or(res, ())
@@ -716,7 +732,7 @@ pub unsafe extern "C" fn zcashlc_voting_session_set_epoch(
 ) {
     let session = AssertUnwindSafe(session);
     let res = catch_panic(|| {
-        unsafe { session_from_ptr(*session) }?.set_epoch(epoch);
+        unsafe { session_from_ptr_unchecked(*session) }?.set_epoch(epoch);
         Ok(())
     });
     unwrap_exc_or(res, ())
@@ -767,6 +783,7 @@ pub unsafe extern "C" fn zcashlc_voting_session_update_host_configuration(
 mod tests {
     use super::*;
     use crate::voting::store_ffi::{zcashlc_voting_db_free, zcashlc_voting_db_open};
+    use crate::voting::test_support::voting_authority;
     use crate::voting::test_support::{
         boxed_slice_to_string, hex_round_id, last_error_string, open_memory_store_ptr,
         synthetic_binding, synthetic_session_inputs, temp_wallet_db_with_account,
@@ -841,6 +858,7 @@ mod tests {
                 std::ptr::null(),
                 true,
                 3,
+                &crate::spend_authority::fixture_handle(voting_authority(&account_uuid)),
             )
         };
         assert!(
@@ -954,6 +972,7 @@ mod tests {
                     std::ptr::null(),
                     true,
                     1,
+                    std::ptr::null(),
                 )
             }
             .is_null()
@@ -972,6 +991,7 @@ mod tests {
                     std::ptr::null(),
                     true,
                     1,
+                    std::ptr::null(),
                 )
             }
             .is_null()
@@ -1007,6 +1027,7 @@ mod tests {
                     std::ptr::null(),
                     true,
                     1,
+                    &crate::spend_authority::fixture_handle(voting_authority(&account_uuid)),
                 )
             }
             .is_null()
@@ -1041,6 +1062,7 @@ mod tests {
                     std::ptr::null(),
                     false,
                     1,
+                    &crate::spend_authority::fixture_handle(voting_authority(&account_uuid)),
                 )
             }
             .is_null()

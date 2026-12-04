@@ -410,6 +410,10 @@ pub struct Balance {
     /// account's total (the sum of this struct's fields), it just cannot be selected for spending
     /// until it is unlocked.
     locked_value: i64,
+    /// Value not authorized by the caller's spend authority; included in the total.
+    watch_only_value: i64,
+    /// Value at or below the marginal fee; excluded from the economically relevant total.
+    uneconomic_value: i64,
 }
 
 impl Balance {
@@ -421,6 +425,8 @@ impl Balance {
             value_pending_spendability: ZatBalance::from(balance.value_pending_spendability())
                 .into(),
             locked_value: ZatBalance::from(balance.locked_value()).into(),
+            watch_only_value: ZatBalance::from(balance.watch_only_value()).into(),
+            uneconomic_value: ZatBalance::from(balance.uneconomic_value()).into(),
         }
     }
 
@@ -431,24 +437,15 @@ impl Balance {
             change_pending_confirmation: 0,
             value_pending_spendability: 0,
             locked_value: 0,
-        }
-    }
-
-    /// [Slipstream API v2] A pool balance carrying only a spendable value (the recovery
-    /// override's single-number shape).
-    pub(crate) fn from_spendable(spendable_value: i64) -> Self {
-        Self {
-            spendable_value,
-            change_pending_confirmation: 0,
-            value_pending_spendability: 0,
-            locked_value: 0,
+            watch_only_value: 0,
+            uneconomic_value: 0,
         }
     }
 }
 
 /// Balance information for a single account.
 ///
-/// The sum of this struct's fields is the total balance of the account.
+/// The non-script transparent breakdown overlaps `unshielded`; count it only once.
 #[repr(C)]
 pub struct AccountBalance {
     account_uuid: [u8; 16],
@@ -470,16 +467,57 @@ pub struct AccountBalance {
     /// to create a zero-conf transaction to perform that shielding, and the resulting
     /// shielded notes will be subject to normal confirmation rules.
     unshielded: i64,
+    /// The full non-script transparent breakdown; `unshielded` is its total, not an extra balance.
+    unshielded_balance: Balance,
+    /// Standalone script balances, excluded from `unshielded` and the shielded pools.
+    script_balances: *mut FfiScriptBalance,
+    script_balances_len: usize,
+}
+
+/// Balance of one standalone P2SH address, encoded for the wallet's network.
+#[repr(C)]
+pub struct FfiScriptBalance {
+    address: *mut c_char,
+    balance: Balance,
+}
+
+impl Drop for FfiScriptBalance {
+    fn drop(&mut self) {
+        unsafe { zcashlc_string_free(self.address) };
+    }
+}
+
+impl Drop for AccountBalance {
+    fn drop(&mut self) {
+        free_ptr_from_vec(self.script_balances, self.script_balances_len);
+    }
 }
 
 impl AccountBalance {
-    pub(crate) fn new((account_uuid, balance): (&AccountUuid, &data_api::AccountBalance)) -> Self {
+    pub(crate) fn new(
+        (account_uuid, balance): (&AccountUuid, &data_api::AccountBalance),
+        network: &impl Parameters,
+    ) -> Self {
+        let scripts = balance
+            .script_balances()
+            .iter()
+            .map(|(address, balance)| FfiScriptBalance {
+                address: CString::new(address.encode(network))
+                    .expect("Address encodings contain no NUL bytes")
+                    .into_raw(),
+                balance: Balance::new(balance),
+            })
+            .collect();
+        let (script_balances, script_balances_len) = ptr_from_vec(scripts);
         Self {
             account_uuid: account_uuid.expose_uuid().into_bytes(),
             sapling_balance: Balance::new(balance.sapling_balance()),
             orchard_balance: Balance::new(balance.orchard_balance()),
             ironwood_balance: Balance::new(balance.ironwood_balance()),
             unshielded: ZatBalance::from(balance.unshielded_balance().total()).into(),
+            unshielded_balance: Balance::new(&balance.unshielded_balance()),
+            script_balances,
+            script_balances_len,
         }
     }
 
@@ -492,7 +530,7 @@ impl AccountBalance {
     /// [Slipstream API v2 §0-5] Recovery override — during a restore the only safe number is the
     /// per-account Σ of FINAL (reconciled) tx deltas, which the engine's recovery view reports
     /// WITHOUT a pool breakdown. So the whole net (clamped ≥ 0) is surfaced as one pool's
-    /// `spendable_value` — `total()` == net for every consumer — and the per-pool breakdown is
+    /// `watch_only_value` — `total()` == net for every consumer — and the per-pool breakdown is
     /// deliberately collapsed for the duration of recovery (headline correctness over breakdown
     /// fidelity). Transparent is already folded into the delta sum, so `unshielded` is zeroed to
     /// avoid double-counting.
@@ -505,7 +543,12 @@ impl AccountBalance {
     /// of a guess, and the genuine prompt arrives with the real per-pool summary moments later.
     /// Before activation there is no Ironwood and no migration, so the net stays in Orchard.
     pub(crate) fn override_with_recovery_net(&mut self, net_zat: i64, ironwood_active: bool) {
-        let net = Balance::from_spendable(net_zat.max(0));
+        // A collapsed recovery net has no pool or authority breakdown. It cannot establish
+        // signing capability, so it remains watch-only until a real wallet summary is available.
+        let net = Balance {
+            watch_only_value: net_zat.max(0),
+            ..Balance::zero()
+        };
         self.sapling_balance = Balance::zero();
         if ironwood_active {
             self.orchard_balance = Balance::zero();
@@ -515,6 +558,10 @@ impl AccountBalance {
             self.ironwood_balance = Balance::zero();
         }
         self.unshielded = 0;
+        self.unshielded_balance = Balance::zero();
+        free_ptr_from_vec(self.script_balances, self.script_balances_len);
+        self.script_balances = ptr::null_mut();
+        self.script_balances_len = 0;
     }
 
     /// [#1806] Build a balance carrying ONLY the recovery-view net, for the post-restore hold's
@@ -531,6 +578,9 @@ impl AccountBalance {
             orchard_balance: Balance::zero(),
             ironwood_balance: Balance::zero(),
             unshielded: 0,
+            unshielded_balance: Balance::zero(),
+            script_balances: ptr::null_mut(),
+            script_balances_len: 0,
         };
         balance.override_with_recovery_net(net_zat, ironwood_active);
         balance
@@ -588,13 +638,16 @@ pub struct WalletSummary {
 }
 
 impl WalletSummary {
-    pub(crate) fn some(summary: data_api::WalletSummary<AccountUuid>) -> anyhow::Result<*mut Self> {
+    pub(crate) fn some(
+        summary: data_api::WalletSummary<AccountUuid>,
+        network: &impl Parameters,
+    ) -> anyhow::Result<*mut Self> {
         let (account_balances, account_balances_len) = {
             let account_balances: Vec<AccountBalance> = summary
                 .account_balances()
                 .iter()
                 .map(|(account_uuid, balance)| {
-                    Ok::<_, anyhow::Error>(AccountBalance::new((account_uuid, balance)))
+                    Ok::<_, anyhow::Error>(AccountBalance::new((account_uuid, balance), network))
                 })
                 .collect::<Result<_, _>>()?;
 
@@ -1618,14 +1671,81 @@ pub unsafe extern "C" fn zcashlc_free_address_check_result(ptr: *mut AddressChec
 }
 
 #[cfg(test)]
+mod authority_balance_tests {
+    use super::*;
+    use zcash_protocol::value::Zatoshis;
+
+    #[test]
+    fn ffi_keeps_watch_only_uneconomic_and_script_buckets_separate() {
+        let account = AccountUuid::from_uuid(uuid::Uuid::from_bytes([2; 16]));
+        let mut balance = data_api::AccountBalance::ZERO;
+        balance
+            .with_unshielded_regular_balance_mut(|pool| {
+                pool.add_watch_only_value(Zatoshis::const_from_u64(100))?;
+                pool.add_uneconomic_value(Zatoshis::const_from_u64(30))
+            })
+            .unwrap();
+        balance
+            .with_script_balance_mut(
+                transparent::address::TransparentAddress::ScriptHash([9; 20]),
+                |pool| pool.add_watch_only_value(Zatoshis::const_from_u64(50)),
+            )
+            .unwrap();
+        let ffi = AccountBalance::new(
+            (&account, &balance),
+            &zcash_protocol::consensus::MAIN_NETWORK,
+        );
+        assert_eq!(ffi.unshielded, 100);
+        assert_eq!(ffi.unshielded_balance.watch_only_value, 100);
+        assert_eq!(ffi.unshielded_balance.uneconomic_value, 30);
+        assert_eq!(ffi.script_balances_len, 1);
+        let script = unsafe { &*ffi.script_balances };
+        assert_eq!(script.balance.watch_only_value, 50);
+        assert_eq!(script.balance.spendable_value, 0);
+        assert_eq!(
+            unsafe { std::ffi::CStr::from_ptr(script.address) }
+                .to_str()
+                .unwrap(),
+            "t3KPPqPUG1HtHB6L3ryaricxPMNkLfJjuxz",
+        );
+        assert_eq!(balance.total(), Zatoshis::const_from_u64(150));
+    }
+
+    #[test]
+    fn recovery_override_releases_script_allocations_and_never_asserts_spendability() {
+        let account = AccountUuid::from_uuid(uuid::Uuid::from_bytes([3; 16]));
+        let mut balance = data_api::AccountBalance::ZERO;
+        balance
+            .with_script_balance_mut(
+                transparent::address::TransparentAddress::ScriptHash([9; 20]),
+                |pool| pool.add_watch_only_value(Zatoshis::const_from_u64(50)),
+            )
+            .unwrap();
+        let mut ffi = AccountBalance::new(
+            (&account, &balance),
+            &zcash_protocol::consensus::MAIN_NETWORK,
+        );
+        ffi.override_with_recovery_net(70, true);
+        assert!(ffi.script_balances.is_null());
+        assert_eq!(ffi.script_balances_len, 0);
+        assert_eq!(ffi.ironwood_balance.watch_only_value, 70);
+        assert_eq!(ffi.ironwood_balance.spendable_value, 0);
+        ffi.override_with_recovery_net(80, false);
+        assert_eq!(ffi.orchard_balance.watch_only_value, 80);
+        assert_eq!(ffi.orchard_balance.spendable_value, 0);
+    }
+}
+
+#[cfg(test)]
 mod recovery_hold_tests {
     use super::*;
 
     #[test]
-    fn recovery_only_puts_clamped_net_in_orchard_spendable_before_activation() {
+    fn recovery_only_puts_clamped_net_in_orchard_watch_only_before_activation() {
         let b = AccountBalance::recovery_only([7u8; 16], 12_345, false);
         assert_eq!(b.uuid_bytes(), &[7u8; 16]);
-        assert_eq!(b.orchard_balance.spendable_value, 12_345);
+        assert_eq!(b.orchard_balance.watch_only_value, 12_345);
+        assert_eq!(b.orchard_balance.spendable_value, 0);
         assert_eq!(b.orchard_balance.value_pending_spendability, 0);
         assert_eq!(b.sapling_balance.spendable_value, 0);
         assert_eq!(b.ironwood_balance.spendable_value, 0);
@@ -1638,8 +1758,10 @@ mod recovery_hold_tests {
     #[test]
     fn recovery_only_puts_clamped_net_in_ironwood_after_activation() {
         let b = AccountBalance::recovery_only([7u8; 16], 12_345, true);
-        assert_eq!(b.ironwood_balance.spendable_value, 12_345);
+        assert_eq!(b.ironwood_balance.watch_only_value, 12_345);
+        assert_eq!(b.ironwood_balance.spendable_value, 0);
         assert_eq!(b.orchard_balance.spendable_value, 0);
+        assert_eq!(b.orchard_balance.watch_only_value, 0);
         assert_eq!(b.sapling_balance.spendable_value, 0);
         assert_eq!(b.unshielded, 0);
     }
@@ -1738,7 +1860,7 @@ mod recovery_hold_tests {
         summary
             .account_balances_mut()
             .iter()
-            .map(|b| (*b.uuid_bytes(), b.orchard_balance.spendable_value))
+            .map(|b| (*b.uuid_bytes(), b.orchard_balance.watch_only_value))
             .collect()
     }
 
@@ -2053,3 +2175,6 @@ mod ohttp_client_trace_prefix_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod spend_authority_tests;

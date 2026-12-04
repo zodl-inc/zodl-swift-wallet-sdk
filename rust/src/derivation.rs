@@ -1305,7 +1305,7 @@ mod tests {
     /// encodes at revision 2.
     #[test]
     fn transparent_only_uivk_falls_back_to_revision_2_instead_of_erroring() {
-        use transparent::keys::IncomingViewingKey as _;
+        use zcash_keys::keys::transparent::IncomingViewingKey as _;
 
         let usk = UnifiedSpendingKey::from_seed(&MAIN_NETWORK, &[7u8; 32], zip32::AccountId::ZERO)
             .expect("a spending key derives");
