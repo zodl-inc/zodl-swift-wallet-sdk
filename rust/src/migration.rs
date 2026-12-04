@@ -12851,8 +12851,8 @@ mod tests {
 
     /// A funded fixture wallet holding a REAL run, committed at the wallet tip `commit_tip`: the
     /// pattern of [`commit_or_resume_succeeds_with_the_cached_plans_own_handle`], which calls
-    /// `commit_or_resume` directly and so passes through no gate. Every transaction of the run is
-    /// built for the consensus branch of the block after `commit_tip`.
+    /// `commit_or_resume` directly and so passes through no gate. The engine chooses each
+    /// transaction's consensus branch from its scheduled construction height.
     fn committed_run_fixture(tag: &str, commit_tip: u32) -> (PathBuf, [u8; 16]) {
         let (path, account, _plan) = committed_run_and_plan_fixture(tag, commit_tip);
         (path, account)
@@ -16294,12 +16294,28 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
-    /// A row built for the branch before the activation is refused once the next block is the
-    /// activation block, before the seam can record it, and the scheduling bypass never
-    /// lifts this.
+    /// A deterministic NU6.3 row, independent of the planner's randomized construction height.
+    fn preactivation_delivery_fixture(tag: &str) -> (PathBuf, [u8; 16]) {
+        let (path, account) = gate_fixture(tag, 3_543_000);
+        let state = custom_state(
+            MigrationStatus::InProgress,
+            vec![provable_tx_row(
+                7,
+                MigrationTxKind::Transfer { crossing: 0 },
+                3_543_001,
+                4_000_000,
+                Some(3_542_900),
+                MigrationTxState::Signed,
+            )],
+        );
+        store_fixture_state(&path, &account, &state);
+        (path, account)
+    }
+
+    /// An old-branch transaction is refused at activation before the seam, even with the bypass.
     #[test]
     fn take_broadcast_refuses_an_old_branch_transaction_before_the_seam() {
-        let (path, account) = committed_run_fixture("take_old_branch", 3_543_000);
+        let (path, account) = preactivation_delivery_fixture("take_old_branch");
         let path_bytes = path.to_str().unwrap().as_bytes();
         let row = fixture_run_row(&path, &account, false);
         let spendable = spendable_fixture_orchard(&path, &account);
@@ -16329,7 +16345,7 @@ mod tests {
     /// short of it. (A wallet's tip only moves forward, so the cases run in that order.)
     #[test]
     fn take_broadcast_uses_the_higher_of_wallet_and_server_heights() {
-        let (path, account) = committed_run_fixture("take_higher_height", 3_543_000);
+        let (path, account) = preactivation_delivery_fixture("take_higher_height");
         let path_bytes = path.to_str().unwrap().as_bytes();
         let row = fixture_run_row(&path, &account, false);
 
@@ -16387,7 +16403,7 @@ mod tests {
     /// Valid committed work reaches the broadcast executor throughout the preactivation interval.
     #[test]
     fn take_broadcast_passes_valid_work_until_activation() {
-        let (path, account) = committed_run_fixture("take_preactivation", 3_543_000);
+        let (path, account) = preactivation_delivery_fixture("take_preactivation");
         let path_bytes = path.to_str().unwrap().as_bytes();
         let row = fixture_run_row(&path, &account, false);
 
