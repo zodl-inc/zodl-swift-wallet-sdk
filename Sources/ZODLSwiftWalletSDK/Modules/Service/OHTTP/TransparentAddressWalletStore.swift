@@ -2,7 +2,7 @@
 //  TransparentAddressWalletStore.swift
 //  ZODLSwiftWalletSDK
 //
-//  The wallet half of the transparent-address checks `LightWalletOHTTPService` runs over the OHTTP
+//  The wallet half of the transparent-address checks `OHTTPGatewayService` runs over the OHTTP
 //  transport: which address is due, where its range starts, and the storing of what the server returned.
 //  The Tor gRPC path does the same inside `zcashlc_tor_lwd_conn_*`.
 //

@@ -162,10 +162,12 @@ final class SubmissionBudgetTests: ZcashTestCase {
         return GRPCEndpointSubmitter(
             torClient: tor, sdkFlags: flags, rustBackend: backend, logger: NullLogger(), networkType: .testnet,
             serviceFactory: { endpoint, isolated in
-                let service = LightWalletOHTTPService(endpoint: endpoint, tor: isolated)
-                service.sdkFlags = flags
-                service.walletNetwork = .testnet
-                service.testKeyVerifier = OHTTPTestSupport.makeKeyVerifier()
+                let factory = OHTTPClientFactory(
+                    endpoint: endpoint, networkType: .testnet
+                )
+                let provider = TorOHTTPClientProvider(factory: factory, tor: isolated, sdkFlags: flags)
+                let service = OHTTPGatewayService { mode in try await provider.client(mode: mode) }
+                factory.testKeyVerifier = OHTTPTestSupport.makeKeyVerifier()
                 return service
             }
         )

@@ -10,15 +10,15 @@ final class OHTTPServerHeightTests: XCTestCase {
         OHTTPTestSupport.installExampleConfiguration()
     }
 
-    private func makeService() -> LightWalletOHTTPService {
-        let service = LightWalletOHTTPService(
+    private func makeService() -> OHTTPGatewayService {
+        let service = Dependencies.makeOHTTPService(
             endpoint: LightWalletEndpoint(address: OHTTPTestSupport.testnetHost, port: 443, secure: true),
             singleCallTimeout: 1000,
             streamingCallTimeout: 1000,
             tor: TorClient(torDir: FileManager.default.temporaryDirectory),
-            sdkFlags: SDKFlags(torEnabled: false, exchangeRateEnabled: false)
+            sdkFlags: SDKFlags(torEnabled: false, exchangeRateEnabled: false),
+            networkType: .testnet
         )
-        service.walletNetwork = .testnet
         return service
     }
 

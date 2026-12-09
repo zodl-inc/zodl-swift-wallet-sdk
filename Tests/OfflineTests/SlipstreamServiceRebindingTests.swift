@@ -152,14 +152,19 @@ final class SlipstreamServiceRebindingTests: ZcashTestCase {
         let flags = SDKFlags(torEnabled: true, exchangeRateEnabled: false)
         let gateway = try XCTUnwrap(Dependencies.makeLightWalletService(
             endpoint: gatewayEndpoint, torClient: tor, sdkFlags: flags, networkType: .testnet
-        ) as? LightWalletOHTTPService)
-        XCTAssertTrue(gateway.tor === tor)
-        XCTAssertTrue(gateway.sdkFlags === flags)
-        XCTAssertEqual(gateway.walletNetwork, .testnet)
+        ) as? OHTTPGatewayService)
+        await flags.torFlagUpdate(false)
+        gateway.latestBlockRPC = { _, _ in
+            var block = BlockID()
+            block.height = 123
+            return block
+        }
+        let height = try await gateway.latestBlockHeight(mode: .direct)
+        XCTAssertEqual(height, 123)
+        await flags.torFlagUpdate(true)
         let direct = try XCTUnwrap(Dependencies.makeLightWalletService(
             endpoint: publicEndpoint, torClient: tor, sdkFlags: flags, networkType: .testnet
         ) as? LightWalletGRPCServiceOverTor)
-        XCTAssertFalse(direct is LightWalletOHTTPService)
         XCTAssertTrue(direct.tor === tor)
         XCTAssertTrue(direct.sdkFlags === flags)
         let torMode = await direct.resolvedMode(.direct)

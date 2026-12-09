@@ -58,9 +58,9 @@ struct OHTTPHealthProbeBinding {
         try validate(session.route)
         guard session.isValid else { throw CancellationError() }
         try budget.admit()
-        let service = LightWalletOHTTPService(endpoint: endpoint, tor: tor)
-        service.walletNetwork = network
-        return try await service.healthInfo(viaTor: viaTor)
+        let factory = OHTTPClientFactory(endpoint: endpoint, networkType: network)
+        let provider = TorOHTTPClientProvider(factory: factory, tor: tor)
+        return try await provider.healthInfo(viaTor: viaTor)
     }
 }
 

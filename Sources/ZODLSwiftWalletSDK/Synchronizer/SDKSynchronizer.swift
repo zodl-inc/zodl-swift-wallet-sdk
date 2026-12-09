@@ -1013,30 +1013,17 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
         singleCallTimeout: Int64? = nil,
         sdkFlags: SDKFlags? = nil,
         networkType: NetworkType
-    ) -> LightWalletGRPCServiceOverTor {
-        if OHTTPEndpoints.isGateway(endpoint.host) {
-            let service: LightWalletOHTTPService
-            if let sdkFlags {
-                if let singleCallTimeout {
-                    service = LightWalletOHTTPService(endpoint: endpoint, singleCallTimeout: singleCallTimeout, streamingCallTimeout: 100_000, tor: tor, sdkFlags: sdkFlags)
-                } else {
-                    service = LightWalletOHTTPService(endpoint: endpoint, singleCallTimeout: 30_000, streamingCallTimeout: 100_000, tor: tor, sdkFlags: sdkFlags)
-                }
-            } else {
-                if let singleCallTimeout {
-                    service = LightWalletOHTTPService(endpoint: endpoint, tor: tor, singleCallTimeout: singleCallTimeout)
-                } else {
-                    service = LightWalletOHTTPService(endpoint: endpoint, tor: tor)
-                }
-            }
-            service.walletNetwork = networkType
-            return service
-        }
-        let service = singleCallTimeout.map {
-            LightWalletGRPCServiceOverTor(endpoint: endpoint, tor: tor, singleCallTimeout: $0)
-        } ?? LightWalletGRPCServiceOverTor(endpoint: endpoint, tor: tor)
-        service.sdkFlags = sdkFlags
-        return service
+    ) -> LightWalletService {
+        // Preserve the gateway timeouts used by server evaluation and switching.
+        let usesGatewayTimeouts = sdkFlags != nil && OHTTPEndpoints.isGateway(endpoint.host)
+        return Dependencies.makeLightWalletService(
+            endpoint: endpoint,
+            torClient: tor,
+            sdkFlags: sdkFlags,
+            networkType: networkType,
+            singleCallTimeout: singleCallTimeout ?? (usesGatewayTimeouts ? 30_000 : nil),
+            streamingCallTimeout: usesGatewayTimeouts ? 100_000 : nil
+        )
     }
 
     /// Takes the list of endpoints and runs it through a series of checks to evaluate its performance.
@@ -1106,7 +1093,7 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
     ) async -> [ServerSwitchDecision.MeasuredEndpoint] {
         struct Service {
             let originalEndpoint: LightWalletEndpoint
-            let service: LightWalletGRPCService
+            let service: LightWalletService
             let url: String
         }
 
@@ -1466,11 +1453,8 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
 
         if httpTor == nil {
             logger.info("Bootstrapping Tor client for making http requests")
-            let service = initializer.container.resolve(LightWalletService.self)
-            let concreteService = (service as? RebindingLightWalletService)?.currentService ?? service
-            if let torService = concreteService as? LightWalletGRPCServiceOverTor {
-                httpTor = try await torService.tor.isolatedClient()
-            }
+            let torClient = initializer.container.resolve(TorClient.self)
+            httpTor = try await torClient.isolatedClient()
         }
 
         guard let httpTor else {
