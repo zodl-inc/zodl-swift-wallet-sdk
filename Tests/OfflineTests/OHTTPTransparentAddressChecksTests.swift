@@ -48,19 +48,22 @@ final class OHTTPTransparentAddressChecksTests: XCTestCase {
         rustBackend = nil
     }
 
-    /// A service on the testnet gateway, Tor off, whose relay answers the key GET and refuses every POST with
+    /// A service without a Tor client whose relay answers the key GET and refuses every POST with
     /// 503, so each check reaches the relay and fails there.
-    private func makeService(recorder: Recorder) -> LightWalletOHTTPService {
-        let service = LightWalletOHTTPService(
+    private func makeService(recorder: Recorder) -> OHTTPGatewayService {
+        let factory = OHTTPClientFactory(
             endpoint: LightWalletEndpoint(address: OHTTPTestSupport.testnetHost, port: 443, secure: true),
             singleCallTimeout: 1000,
             streamingCallTimeout: 1000,
-            tor: TorClient(torDir: FileManager.default.temporaryDirectory),
-            sdkFlags: SDKFlags(torEnabled: false, exchangeRateEnabled: false)
+            networkType: .testnet
         )
-        service.walletNetwork = .testnet
-        service.testKeyVerifier = OHTTPTestSupport.makeKeyVerifier()
-        service.testClearnetSender = { request, _ in
+        let service = OHTTPGatewayService { mode in
+            XCTAssertEqual(mode, .direct)
+            try factory.validateGateway()
+            return try factory.directClient()
+        }
+        factory.testKeyVerifier = OHTTPTestSupport.makeKeyVerifier()
+        factory.testClearnetSender = { request, _ in
             if request.httpMethod == "GET" {
                 recorder.gets.append(request)
                 return (OHTTPTestSupport.stubEnvelope, OHTTPTestSupport.response(for: request.url, status: 200))
@@ -194,16 +197,16 @@ final class OHTTPTransparentAddressChecksTests: XCTestCase {
             freeRuntime: { runtimes.free($0) }
         )
         let tor = TorClient(runtimePtr: runtimes.parent, torDir: FileManager.default.temporaryDirectory, httpGetNative: native)
-        let service = LightWalletOHTTPService(
+        let factory = OHTTPClientFactory(
             endpoint: LightWalletEndpoint(address: OHTTPTestSupport.testnetHost, port: 443, secure: true),
             singleCallTimeout: 1000,
             streamingCallTimeout: 1000,
-            tor: tor,
-            sdkFlags: SDKFlags(torEnabled: true, exchangeRateEnabled: false)
+            networkType: .testnet
         )
-        service.walletNetwork = .testnet
-        service.testKeyVerifier = OHTTPTestSupport.makeKeyVerifier()
-        service.testTorSender = { (isolated: TorClient) -> OHTTPTransport.HTTPSender in
+        let provider = TorOHTTPClientProvider(factory: factory, tor: tor, sdkFlags: SDKFlags(torEnabled: true, exchangeRateEnabled: false))
+        let service = OHTTPGatewayService { mode in try await provider.client(mode: mode) }
+        factory.testKeyVerifier = OHTTPTestSupport.makeKeyVerifier()
+        provider.testTorSender = { (isolated: TorClient) -> OHTTPTransport.HTTPSender in
             { request, _ in
                 if request.httpMethod == "GET" {
                     return (OHTTPTestSupport.stubEnvelope, OHTTPTestSupport.response(for: request.url, status: 200))
@@ -255,14 +258,14 @@ final class OHTTPTransparentAddressChecksTests: XCTestCase {
     }
 
     func testAClearnetServerKeepsTheTorRequiredAnswerWithTorOff() async throws {
-        let service = LightWalletOHTTPService(
+        let service = Dependencies.makeLightWalletService(
             endpoint: LightWalletEndpoint(address: "lwd.example.com", port: 443, secure: true),
+            torClient: TorClient(torDir: FileManager.default.temporaryDirectory),
+            sdkFlags: SDKFlags(torEnabled: false, exchangeRateEnabled: false),
+            networkType: .testnet,
             singleCallTimeout: 1000,
-            streamingCallTimeout: 1000,
-            tor: TorClient(torDir: FileManager.default.temporaryDirectory),
-            sdkFlags: SDKFlags(torEnabled: false, exchangeRateEnabled: false)
+            streamingCallTimeout: 1000
         )
-        service.walletNetwork = .testnet
         let address = try await transparentAddress(of: account)
 
         let result = try await service.updateTransparentAddressTransactions(

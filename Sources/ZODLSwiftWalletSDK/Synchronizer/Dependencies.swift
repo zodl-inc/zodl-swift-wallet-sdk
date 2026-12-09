@@ -175,23 +175,27 @@ enum Dependencies {
     static func makeLightWalletService(
         endpoint: LightWalletEndpoint,
         torClient: TorClient,
-        sdkFlags: SDKFlags,
-        networkType: NetworkType
+        sdkFlags: SDKFlags?,
+        networkType: NetworkType,
+        singleCallTimeout: Int64? = nil,
+        streamingCallTimeout: Int64? = nil
     ) -> LightWalletService {
-        // OHTTP gateways get the RFC 9458 transport (`isGateway` only matches hosts with a
-        // configured relay); everything else keeps the grpc-swift / Tor service.
         if OHTTPEndpoints.isGateway(endpoint.host) {
-            let service = LightWalletOHTTPService(
+            return makeOHTTPService(
                 endpoint: endpoint,
-                singleCallTimeout: endpoint.singleCallTimeoutInMillis,
-                streamingCallTimeout: endpoint.streamingCallTimeoutInMillis,
+                singleCallTimeout: singleCallTimeout,
+                streamingCallTimeout: streamingCallTimeout,
                 tor: torClient,
-                sdkFlags: sdkFlags
+                sdkFlags: sdkFlags,
+                networkType: networkType
             )
-            service.walletNetwork = networkType
-            return service
         }
-        let service = LightWalletGRPCServiceOverTor(endpoint: endpoint, tor: torClient)
+        let service = LightWalletGRPCServiceOverTor(
+            endpoint: endpoint,
+            singleCallTimeout: singleCallTimeout ?? endpoint.singleCallTimeoutInMillis,
+            streamingCallTimeout: streamingCallTimeout ?? endpoint.streamingCallTimeoutInMillis,
+            tor: torClient
+        )
         service.sdkFlags = sdkFlags
         return service
     }
@@ -292,5 +296,25 @@ enum Dependencies {
                 container: container
             )
         }
+    }
+}
+
+extension Dependencies {
+    static func makeOHTTPService(
+        endpoint: LightWalletEndpoint,
+        singleCallTimeout: Int64? = nil,
+        streamingCallTimeout: Int64? = nil,
+        tor: TorClient,
+        sdkFlags: SDKFlags? = nil,
+        networkType: NetworkType
+    ) -> OHTTPGatewayService {
+        let factory = OHTTPClientFactory(
+            endpoint: endpoint,
+            singleCallTimeout: singleCallTimeout,
+            streamingCallTimeout: streamingCallTimeout,
+            networkType: networkType
+        )
+        let provider = TorOHTTPClientProvider(factory: factory, tor: tor, sdkFlags: sdkFlags)
+        return OHTTPGatewayService { mode in try await provider.client(mode: mode) }
     }
 }

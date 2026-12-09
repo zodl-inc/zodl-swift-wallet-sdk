@@ -425,7 +425,9 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
         engine: any SlipstreamEngineControlling,
         torTransition: TorRouteTransition = TorRouteTransition(),
         retryCancellation: RetryCancellationOwner = RetryCancellationOwner(),
-        makeEndpointService: @escaping (LightWalletEndpoint, TorClient, SDKFlags, NetworkType) -> LightWalletService = Dependencies.makeLightWalletService,
+        makeEndpointService: @escaping (LightWalletEndpoint, TorClient, SDKFlags, NetworkType) -> LightWalletService = { endpoint, tor, flags, network in
+            Dependencies.makeLightWalletService(endpoint: endpoint, torClient: tor, sdkFlags: flags, networkType: network)
+        },
         torHTTPUptime: @escaping @Sendable () -> UInt64 = { DispatchTime.now().uptimeNanoseconds },
         restoreAnchor: @escaping SlipstreamAnchorResolver = { isRestore, birthday, fallbackCheckpoint, server, network, torDirPath in
             await SlipstreamEngine.restoreAnchor(

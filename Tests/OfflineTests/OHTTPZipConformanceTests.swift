@@ -427,14 +427,14 @@ final class OHTTPZipConformanceTests: XCTestCase {
         XCTAssertThrowsError(try OHTTPEndpoints.checkGatewayNetwork(host: OHTTPTestSupport.testnetHost, network: .mainnet))
 
         let endpoint = LightWalletEndpoint(address: OHTTPTestSupport.mainnetHost, port: 443, secure: true)
-        let service = LightWalletOHTTPService(
+        let service = Dependencies.makeOHTTPService(
             endpoint: endpoint,
             singleCallTimeout: 1000,
             streamingCallTimeout: 1000,
             tor: TorClient(torDir: FileManager.default.temporaryDirectory),
-            sdkFlags: SDKFlags(torEnabled: false, exchangeRateEnabled: false)
+            sdkFlags: SDKFlags(torEnabled: false, exchangeRateEnabled: false),
+            networkType: .testnet
         )
-        service.walletNetwork = .testnet
         do {
             _ = try await service.latestBlock(mode: .direct)
             XCTFail("a testnet wallet must not call the mainnet gateway")
@@ -447,10 +447,16 @@ final class OHTTPZipConformanceTests: XCTestCase {
         // The gateway ends it with grpc-status: 0 after ~25s without messages, which the caller
         // treats as "poll again later", not an error (ZIP #10, lines 1294-1295).
         let endpoint = LightWalletEndpoint(address: OHTTPTestSupport.testnetHost, port: 443, secure: true)
-        let service = LightWalletOHTTPService(endpoint: endpoint, tor: TorClient(torDir: FileManager.default.temporaryDirectory))
-        service.walletNetwork = .testnet
+        let factory = OHTTPClientFactory(
+            endpoint: endpoint, networkType: .testnet
+        )
+        let service = OHTTPGatewayService { mode in
+            XCTAssertEqual(mode, .direct)
+            try factory.validateGateway()
+            return try factory.directClient()
+        }
         // S2: inject testClearnetSender so this offline test makes no real network call
-        service.testClearnetSender = { request, _ in
+        factory.testClearnetSender = { request, _ in
             (Data(), OHTTPTestSupport.response(for: request.url, status: 200))
         }
 
@@ -486,9 +492,12 @@ final class OHTTPZipConformanceTests: XCTestCase {
             }
         )
         let tor = TorClient(torDir: torDirectory, httpGetNative: native)
-        let service = LightWalletOHTTPService(endpoint: endpoint, tor: tor)
-        service.walletNetwork = .testnet
-        service.sdkFlags = SDKFlags(torEnabled: true, exchangeRateEnabled: false)
+        let factory = OHTTPClientFactory(
+            endpoint: endpoint,
+            networkType: .testnet
+        )
+        let provider = TorOHTTPClientProvider(factory: factory, tor: tor, sdkFlags: SDKFlags(torEnabled: true, exchangeRateEnabled: false))
+        let service = OHTTPGatewayService { mode in try await provider.client(mode: mode) }
 
         defer { try? FileManager.default.removeItem(at: torDirectory) }
 
@@ -503,16 +512,16 @@ final class OHTTPZipConformanceTests: XCTestCase {
             )
         }
 
-        service.testKeyVerifier = stubKeyVerifier
+        factory.testKeyVerifier = stubKeyVerifier
         // The key-configuration GET goes through the Tor HTTP sender: stub it too, so the test
         // never bootstraps Tor or depends on a key another test left in the shared cache.
-        service.testTorSender = { isolated in
+        provider.testTorSender = { isolated in
             state.withLock { $0.isolatedRuntime = isolated }
             return { request, _ in
                 (OHTTPTestSupport.stubEnvelope, OHTTPTestSupport.response(for: request.url, status: 200))
             }
         }
-        service.testTorStreamSender = { isolated in
+        provider.testTorStreamSender = { isolated in
             state.withLock { $0.isolatedRuntime = isolated }
             return { _, _ in
                 state.withLock { $0.torStreamCalls += 1 }
@@ -529,11 +538,11 @@ final class OHTTPZipConformanceTests: XCTestCase {
                 )
             }
         }
-        service.testClearnetSender = { _, _ in
+        factory.testClearnetSender = { _, _ in
             state.withLock { $0.clearnetHTTPCalls += 1 }
             throw OHTTPError.transportError("Unexpected clearnet HTTP sender invocation")
         }
-        service.testClearnetStreamSender = { _, _ in
+        factory.testClearnetStreamSender = { _, _ in
             state.withLock { $0.clearnetStreamCalls += 1 }
             throw OHTTPError.transportError("Unexpected clearnet stream sender invocation")
         }

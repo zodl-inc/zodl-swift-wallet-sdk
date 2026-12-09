@@ -76,17 +76,12 @@ final class GRPCEndpointSubmitter: EndpointSubmitter {
         if let serviceFactory {
             service = serviceFactory(endpoint, serviceTorClient)
         } else {
-            let configuredService: LightWalletGRPCServiceOverTor
-            if OHTTPEndpoints.isGateway(endpoint.host) {
-                // S7: pass wallet network on every production path
-                let ohttpService = LightWalletOHTTPService(endpoint: endpoint, tor: serviceTorClient)
-                ohttpService.walletNetwork = networkType
-                configuredService = ohttpService
-            } else {
-                configuredService = LightWalletGRPCServiceOverTor(endpoint: endpoint, tor: serviceTorClient)
-            }
-            configuredService.sdkFlags = sdkFlags
-            service = configuredService
+            service = Dependencies.makeLightWalletService(
+                endpoint: endpoint,
+                torClient: serviceTorClient,
+                sdkFlags: sdkFlags,
+                networkType: networkType
+            )
         }
 
         let response: LightWalletServiceResponse

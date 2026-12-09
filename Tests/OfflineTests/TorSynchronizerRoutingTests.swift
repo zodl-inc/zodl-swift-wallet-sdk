@@ -24,9 +24,17 @@ final class TorSynchronizerRoutingTests: ZcashTestCase {
         try await assertSlipstreamDisableOrder(first: .exchangeRate)
     }
 
-    /// A binding must preserve the legacy service-aware Tor gate. PUT reaches TorClient's
-    /// method validation without native networking, proving the service's root was found.
-    func testLegacyTorHTTPFindsWrappedTorServiceButRejectsWrappedDirectService() async throws {
+    func testLegacyTorHTTPUsesInjectedRootWithGateway() async throws {
+        try await assertLegacyTorHTTPUsesInjectedRoot(gateway: true)
+    }
+
+    func testLegacyTorHTTPUsesInjectedRootWithWrappedService() async throws {
+        try await assertLegacyTorHTTPUsesInjectedRoot(gateway: false)
+    }
+
+    /// PUT reaches method validation without native networking, proving that the Tor root
+    /// is injected independently of the wallet service implementation.
+    private func assertLegacyTorHTTPUsesInjectedRoot(gateway: Bool) async throws {
         let runtimes = TorTestRuntimes()
         let native = TorHTTPGetNative(
             get: { _, _, _, _, _, _ in
@@ -41,25 +49,29 @@ final class TorSynchronizerRoutingTests: ZcashTestCase {
             freeRuntime: { runtimes.free($0) }
         )
         let client = TorClient(runtimePtr: runtimes.parent, torDir: testTempDirectory, httpGetNative: native)
-        let direct = LightWalletServiceMock()
-        direct.closeConnectionsClosure = {}
-        let binding = RebindingLightWalletService(service: direct)
+        OHTTPTestSupport.installExampleConfiguration()
+        let service: LightWalletService
+        if gateway {
+            service = Dependencies.makeOHTTPService(
+                endpoint: LightWalletEndpoint(address: OHTTPTestSupport.testnetHost, port: 443, secure: true),
+                tor: client,
+                networkType: .testnet
+            )
+        } else {
+            let mock = LightWalletServiceMock()
+            mock.closeConnectionsClosure = {}
+            service = mock
+        }
+        let binding = RebindingLightWalletService(service: service)
         let initializer = try makeInitializer(client: client, service: binding)
         let synchronizer = SDKSynchronizer(initializer: initializer)
         var request = URLRequest(url: URL(string: "https://example.com")!)
         request.httpMethod = "PUT"
         do {
             _ = try await synchronizer.httpRequestOverTor(for: request)
-            XCTFail("a non-Tor service must not expose the container's Tor client")
-        } catch let error as ZcashError {
-            XCTAssertEqual(error.code, .torClientUnavailable)
-        }
-        binding.replace(with: LightWalletGRPCServiceOverTor(endpoint: LightWalletEndpointBuilder.default, tor: client))
-        do {
-            _ = try await synchronizer.httpRequestOverTor(for: request)
             XCTFail("PUT is deliberately unsupported")
         } catch let error as ZcashError {
-            XCTAssertEqual(error.code, .rustTorHttpRequest, "the wrapped service must expose its own Tor client")
+            XCTAssertEqual(error.code, .rustTorHttpRequest, "HTTP-over-Tor must use the injected root")
         }
         try await synchronizer.tor(enabled: false)
         do {
