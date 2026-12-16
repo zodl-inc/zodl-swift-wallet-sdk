@@ -6,7 +6,7 @@
 import Foundation
 import os
 
-/// The host's opt-out of the NU7 network-upgrade gate, held in one place so that one switch reaches
+/// The host's opt-out of the network-upgrade gate, held in one place so that one switch reaches
 /// every backend that reads it.
 ///
 /// The gate keeps the migration from starting, or driving, a run that the upgrade would strand; the

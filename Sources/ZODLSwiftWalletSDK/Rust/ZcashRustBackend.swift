@@ -94,7 +94,7 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
     let networkType: NetworkType
     let sdkFlags: SDKFlags
 
-    /// The host's opt-out of the NU7 network-upgrade gate, read on every gated FFI call. The holder
+    /// The host's opt-out of the network-upgrade gate, read on every gated FFI call. The holder
     /// is shared by reference with whoever else was given it (the migration host hands one to every
     /// per-account backend it builds), so a switch made there reaches this backend's next call; a
     /// backend nobody shares one with keeps its own, which stays off.
@@ -131,7 +131,7 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
     ///     This is ignored after the first ZcashRustBackend instance is created -- first caller wins the log
     ///     level, even when two instances are constructed concurrently from different call sites.
     ///   - sdkFlags: the SDK feature flags.
-    ///   - migrationUpgradeGateBypass: the holder this backend reads the NU7 network-upgrade gate's bypass from
+    ///   - migrationUpgradeGateBypass: the holder this backend reads the network-upgrade gate's bypass from
     ///     on every gated FFI call. Pass the one the other backends of the same host share; the default is a holder of
     ///     its own, which is never turned on.
     init(
@@ -2183,7 +2183,7 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
     /// `MIGRATION_WAKEUP_INFEASIBLE:<id>` -> `.migrationWakeupInfeasible(id)` (an
     /// inconsistent stored schedule; the id names the offending transfer), and
     /// `MIGRATION_PAUSED_UNTIL_UPGRADE:<activation height>` ->
-    /// `.migrationPausedUntilNetworkUpgrade(height)` (the scheduled lane is closed until the NU7
+    /// `.migrationPausedUntilNetworkUpgrade(height)` (the scheduled lane is closed until the upcoming
     /// network upgrade activates), and `MIGRATION_SUBMISSION_REFUSED:<code>` ->
     /// `.migrationSubmissionRefused(refusal)` (a transaction about to be submitted cannot be valid
     /// in the next block; the code is `wrong_branch` or `expired`). Anything else —
@@ -3863,7 +3863,7 @@ extension FfiMigrationSchedule {
 
 extension FfiMigrationRestartOutcome {
     /// Converts an [`FfiMigrationRestartOutcome`] into a [`MigrationRestartOutcome`]: a schedule is
-    /// the fresh plan to re-confirm, and no schedule is the restart that waits for the NU7 network
+    /// the fresh plan to re-confirm, and no schedule is the restart that waits for the upcoming network
     /// upgrade, whose activation height `replan_after_height` carries. `nil` when it carries
     /// neither a schedule that decodes nor an activation height (should not happen; defensive
     /// only). The caller still frees the outcome, which owns the schedule.
@@ -3884,8 +3884,8 @@ extension FfiMigrationAvailability {
     /// Converts an [`FfiMigrationAvailability`] into a [`MigrationAvailability`], or `nil` for an
     /// unrecognized phase (should not happen; defensive only). The phase is matched against the
     /// header's exported `ZCASHLC_MIGRATION_*` constants, so this marshal and the rust side share one
-    /// set of names; the `-1` "none" sentinel of `activation_height` is a network with no NU7
-    /// activation height.
+    /// set of names; the `-1` "none" sentinel of `activation_height` is a network with no gated
+    /// network upgrade.
     func unsafeToMigrationAvailability() -> MigrationAvailability? {
         let migrationPhase: MigrationAvailability.Phase
         switch Int32(bitPattern: phase) {

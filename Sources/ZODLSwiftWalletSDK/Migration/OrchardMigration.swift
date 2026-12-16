@@ -84,7 +84,7 @@ actor OrchardMigration {
         let torDirURL: URL
         /// Directory for the SDK's general storage; the per-account sync-gate file lives here.
         let generalStorageURL: URL
-        /// The holder of the NU7 network-upgrade gate's bypass, which this migration's backend reads
+        /// The holder of the network-upgrade gate's bypass, which this migration's backend reads
         /// on every gated FFI call. The host passes the one it shares with every migration it builds.
         let upgradeGateBypass: MigrationUpgradeGateBypass
         /// Reads the latest block height of the synchronizer's own lightwalletd server, for the one
@@ -839,7 +839,7 @@ actor OrchardMigration {
     /// ``signAndStoreMigrationSchedule(_:usk:)`` / ``submitNoteSplit(proposal:usk:options:)`` (or
     /// PCZT store) then commits it.
     ///
-    /// Before the NU7 network upgrade has activated no new scheduled run is planned: the run is
+    /// Before the upcoming network upgrade has activated no new scheduled run is planned: the run is
     /// still cancelled, and the outcome is
     /// ``MigrationRestartOutcome/cancelledUntilNetworkUpgrade(activationHeight:)`` rather than a
     /// schedule.
@@ -850,7 +850,7 @@ actor OrchardMigration {
     /// Cancels the stored run and nothing more: it is persisted as cancelled and eligible advisory
     /// note reservations are released. Recorded spends still follow the wallet's expiry and scan
     /// rules, even if network submission failed or was never attempted. No fresh plan is made --
-    /// the cancel half of ``restartCurrentMigrationStep()``, for ending a run the NU7 network
+    /// the cancel half of ``restartCurrentMigrationStep()``, for ending a run a network
     /// upgrade interrupted before the user is offered a new migration. A plan proposed earlier can
     /// no longer be committed; already-broadcast transactions are unaffected on-chain. With no run
     /// pending the call succeeds and changes no stored run. The network-upgrade gate never refuses

@@ -32,6 +32,8 @@ final class MigrationFFITests: XCTestCase {
     var rustBackend: ZcashRustBackendWelding!
     var account: AccountUUID!
     var usk: UnifiedSpendingKey!
+    /// The height of the bundled checkpoint the shared wallet is born at.
+    var checkpointHeight: Int32!
 
     override func setUp() async throws {
         try await super.setUp()
@@ -55,7 +57,9 @@ final class MigrationFFITests: XCTestCase {
         // representative of real usage, even though this specific empty-DB state machine happens not
         // to depend on it for most of the assertions below (see the throwing tests further down).
         let checkpointSource = CheckpointSourceFactory.fromBundle(for: .testnet)
-        let treeState = checkpointSource.latestKnownCheckpoint().treeState()
+        let checkpoint = checkpointSource.latestKnownCheckpoint()
+        let treeState = checkpoint.treeState()
+        checkpointHeight = Int32(checkpoint.height)
         usk = try await rustBackend.createAccount(
             seed: Environment.seedBytes,
             treeState: treeState,
@@ -65,6 +69,13 @@ final class MigrationFFITests: XCTestCase {
         )
         let accounts = try await rustBackend.listAccounts()
         account = try XCTUnwrap(accounts.first?.id)
+
+        // The shared wallet stands for a wallet past every gated upgrade. The bundled checkpoint it
+        // is born at can lie before testnet's NU8, which would pause its scheduled lane, so its chain
+        // tip is moved to NU8's activation height. Once the checkpoint itself lies past NU8 the tip
+        // must not fall below the wallet's birthday, because the scan-range bookkeeping asserts on a
+        // tip under it, so the tip is never lower than the checkpoint.
+        try await rustBackend.updateChainTip(height: max(4_726_000, checkpointHeight))
     }
 
     override func tearDown() {
@@ -271,14 +282,14 @@ final class MigrationFFITests: XCTestCase {
         }
     }
 
-    // MARK: - The scheduled lane before NU7 (real FFI)
+    // MARK: - The scheduled lane before a network upgrade (real FFI)
     //
-    // `rustBackend` is born at the bundled testnet checkpoint at 4,500,000, past testnet's NU7
-    // activation at 4,465,026, so the gate is open for it. These tests use a second, unfunded wallet
+    // `rustBackend` is moved to chain tip 4,726,000 in `setUp`, past testnet's NU7 and NU8 activations
+    // (4,465,026 and 4,726,000), so the gate is open for it. These tests use a second, unfunded wallet
     // born at the bundled checkpoint at 4,000,000, for which the scheduled lane is closed until
     // 4,465,026 unless the backend's bypass holder is set.
 
-    /// A call the NU7 gate guards, by the welding member it goes through, and the error code it
+    /// A call the network-upgrade gate guards, by the welding member it goes through, and the error code it
     /// fails with once it is through the gate on an unfunded wallet with no stored run (`nil` when
     /// it succeeds).
     private struct GatedWeldingCall {
@@ -375,7 +386,7 @@ final class MigrationFFITests: XCTestCase {
         ]
     }
 
-    /// Before testnet's NU7 activation the scheduled lane starts nothing: a proposal is refused with
+    /// Before a testnet network upgrade the scheduled lane starts nothing: a proposal is refused with
     /// the typed error that names the activation height. With the bypass the same call goes through.
     func testProposeIsRefusedBeforeTestnetActivationUnlessBypassed() async throws {
         let directory = try makeUniqueStorageDirectory()
@@ -440,6 +451,55 @@ final class MigrationFFITests: XCTestCase {
         await assertRefused()
     }
 
+    /// Between testnet's NU7 and NU8 activations the scheduled lane is paused until NU8: every gated
+    /// call is refused with NU8's height. At tip 4,725,999 the next block is NU8's, so the gate is
+    /// open and each call answers what it answers past the gate.
+    func testEveryGatedCallIsRefusedUntilTestnetNU8BetweenNU7AndNU8() async throws {
+        let directory = try makeUniqueStorageDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let wallet = try await makePreActivationTestnetWallet(in: directory)
+        let calls = gatedWeldingCalls(for: wallet)
+
+        try await wallet.backend.updateChainTip(height: 4_500_000)
+        for call in calls {
+            do {
+                try await call.run()
+                XCTFail("\(call.name) must be refused between NU7 and NU8")
+            } catch ZcashError.migrationPausedUntilNetworkUpgrade(let activationHeight) {
+                XCTAssertEqual(activationHeight, 4_726_000, call.name)
+            } catch {
+                XCTFail("\(call.name) failed with \(error) instead of the refusal")
+            }
+        }
+
+        try await wallet.backend.updateChainTip(height: 4_725_999)
+        for call in calls {
+            do {
+                try await call.run()
+                XCTAssertNil(call.codePastTheGate, "\(call.name) was expected to fail past the gate")
+            } catch let error as ZcashError {
+                XCTAssertNotEqual(
+                    error.code,
+                    ZcashErrorCode.migrationPausedUntilNetworkUpgrade,
+                    "\(call.name) was refused at the tip before NU8's block"
+                )
+                XCTAssertEqual(error.code, call.codePastTheGate, "\(call.name) failed with \(error)")
+            }
+        }
+    }
+
+    /// A restart between NU7 and NU8 reports NU8's height, the activation the new plan waits for.
+    func testRestartBetweenTestnetNU7AndNU8ReportsNU8() async throws {
+        let directory = try makeUniqueStorageDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let wallet = try await makePreActivationTestnetWallet(in: directory)
+        try await wallet.backend.updateChainTip(height: 4_500_000)
+
+        let waiting = try await wallet.backend.migrationRestartStep(for: wallet.account)
+
+        XCTAssertEqual(waiting, .cancelledUntilNetworkUpgrade(activationHeight: 4_726_000))
+    }
+
     /// A restart before the activation is a success, not a failure: it reports the activation height
     /// a new scheduled plan waits for instead of planning. With the bypass it plans, as it always did.
     func testRestartBeforeTestnetActivationReportsTheUpgradeUnlessBypassed() async throws {
@@ -459,8 +519,8 @@ final class MigrationFFITests: XCTestCase {
         )
     }
 
-    /// Past the activation the gate is open without the bypass: the fixture wallet is born at the
-    /// 4,500,000 checkpoint, so its restart plans.
+    /// Past the activation the gate is open without the bypass: the fixture wallet is past NU8, so
+    /// its restart plans.
     func testRestartAfterTestnetActivationReplansWithoutTheBypass() async throws {
         let outcome = try await rustBackend.migrationRestartStep(for: account)
 
@@ -506,9 +566,9 @@ final class MigrationFFITests: XCTestCase {
     // MARK: - The availability read and the cancel-only call (real FFI)
 
     /// The availability follows the wallet's own chain tip through the gate's phases, with no
-    /// account involved. On testnet, NU7 activates at 4,465,026. New scheduled work stays paused
-    /// until tip 4,465,025, whose next block is the activation. The immediate lane stays available
-    /// throughout, and the activation height is testnet's in both phases.
+    /// account involved. On testnet, NU7 activates at 4,465,026 and NU8 at 4,726,000. New scheduled
+    /// work stays paused until tip 4,725,999, whose next block is NU8's activation, and the reported
+    /// activation height is the upcoming gated one. The immediate lane stays available throughout.
     func testAvailabilityDecodesEachPhase() async throws {
         let directory = try makeUniqueStorageDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -533,7 +593,15 @@ final class MigrationFFITests: XCTestCase {
             ),
             (
                 4_465_025,
-                MigrationAvailability(phase: .available, activationHeight: 4_465_026, isImmediateLaneAvailable: true)
+                MigrationAvailability(phase: .pausedUntilNetworkUpgrade, activationHeight: 4_726_000, isImmediateLaneAvailable: true)
+            ),
+            (
+                4_725_998,
+                MigrationAvailability(phase: .pausedUntilNetworkUpgrade, activationHeight: 4_726_000, isImmediateLaneAvailable: true)
+            ),
+            (
+                4_725_999,
+                MigrationAvailability(phase: .available, activationHeight: 4_726_000, isImmediateLaneAvailable: true)
             )
         ]
         for (tip, expected) in expectations {
@@ -563,6 +631,10 @@ final class MigrationFFITests: XCTestCase {
             (
                 Int32(4_464_977),
                 MigrationAvailability(phase: .pausedUntilNetworkUpgrade, activationHeight: 4_465_026, isImmediateLaneAvailable: true)
+            ),
+            (
+                Int32(4_500_000),
+                MigrationAvailability(phase: .pausedUntilNetworkUpgrade, activationHeight: 4_726_000, isImmediateLaneAvailable: true)
             )
         ] {
             try await wallet.backend.updateChainTip(height: tip)
@@ -579,14 +651,54 @@ final class MigrationFFITests: XCTestCase {
         }
     }
 
-    /// Past testnet's activation the gate is open without any bypass: the fixture wallet is born
-    /// at the 4,500,000 checkpoint.
-    func testAvailabilityIsOpenOnTestnetAfterActivation() async throws {
+    /// Past testnet's NU8 activation the gate is open without any bypass: the fixture wallet's
+    /// chain tip is at or past NU8.
+    func testAvailabilityIsOpenOnTestnetPastNU8() async throws {
         let availability = try await rustBackend.migrationAvailability(upgradeGateBypass: false)
 
         XCTAssertEqual(
             availability,
-            MigrationAvailability(phase: .available, activationHeight: 4_465_026, isImmediateLaneAvailable: true)
+            MigrationAvailability(phase: .available, activationHeight: 4_726_000, isImmediateLaneAvailable: true)
+        )
+    }
+
+    /// Pins the lower bound of the guard in `setUp`: a wallet born at the newest bundled checkpoint
+    /// accepts that checkpoint's own height as its chain tip, which is the lowest tip `setUp` can
+    /// give it once the checkpoint passes NU8, and the gate's answer at that tip. The wallet is a
+    /// fresh one, because the shared wallet's tip is already at or past NU8 and a shared answer
+    /// would hold whatever the guard does. Before NU8 the checkpoint's next block is still below
+    /// NU8, so the scheduled lane is paused until NU8's activation height.
+    func testAWalletWhoseTipIsItsCheckpointIsJudgedAtThatTip() async throws {
+        let directory = try makeUniqueStorageDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let backend = ZcashRustBackend.makeForTests(
+            dbData: directory.appendingPathComponent("data.db"),
+            fsBlockDbRoot: directory.appendingPathComponent("fs_cache", isDirectory: true),
+            networkType: .testnet
+        )
+        let dbInit = try await backend.initDataDb(seed: nil)
+        guard case .success = dbInit else {
+            XCTFail("Failed to initDataDb. Expected `.success`, got \(String(describing: dbInit))")
+            return
+        }
+        let checkpoint = CheckpointSourceFactory.fromBundle(for: .testnet).latestKnownCheckpoint()
+        _ = try await backend.createAccount(
+            seed: Environment.seedBytes,
+            treeState: checkpoint.treeState(),
+            recoverUntil: nil,
+            name: "",
+            keySource: nil
+        )
+        let tip = Int32(checkpoint.height)
+
+        try await backend.updateChainTip(height: tip)
+
+        let availability = try await backend.migrationAvailability(upgradeGateBypass: false)
+        let phase: MigrationAvailability.Phase = tip >= 4_726_000 ? .available : .pausedUntilNetworkUpgrade
+        XCTAssertEqual(
+            availability,
+            MigrationAvailability(phase: phase, activationHeight: 4_726_000, isImmediateLaneAvailable: true),
+            "tip \(tip)"
         )
     }
 
@@ -619,7 +731,7 @@ final class MigrationFFITests: XCTestCase {
     }
 
     /// The FFI struct decodes to the model: each phase constant to its case, and the `-1` sentinel
-    /// of a network with no NU7 activation height to a `nil` height. A phase the header does not
+    /// of a network with no gated network upgrade to a `nil` height. A phase the header does not
     /// name is a malformed answer, not a guess.
     func testAvailabilityMappingDecodesEachPhaseAndTheNoActivationSentinel() throws {
         let cases: [(phase: Int32, expected: MigrationAvailability.Phase)] = [
@@ -738,8 +850,8 @@ final class MigrationFFITests: XCTestCase {
     /// marshaling end-to-end (db/account bytes, the fixed 32-byte txid buffer, the boolean success
     /// mapping) and `migrationProgress`'s read reading it straight back: an unmined, unrecognized
     /// txid falls into the documented fallback-pending bucket (the default expiry delta after
-    /// `recorded_at_height`, 120 blocks here because this fixture is testnet at its 4,500,000
-    /// checkpoint, past NU7; not yet elapsed), so progress reports `0 of 1`, flagged `isImmediate`,
+    /// `recorded_at_height`, 120 blocks here because this fixture is testnet with its chain tip at
+    /// 4,726,000, past NU8; not yet elapsed), so progress reports `0 of 1`, flagged `isImmediate`,
     /// not `nil`. The immediate lane is entirely outside the migration engine (see
     /// `MigrationProgress.isImmediate`'s doc), so `migrationAdvanceStep` -- which answers for the
     /// STORED (engine-tracked) run only -- must stay `nil` throughout: the two surfaces are
@@ -1308,7 +1420,7 @@ final class MigrationFFITests: XCTestCase {
 
     /// A restart that planned carries the schedule and `-1`; one that waited for the upgrade carries
     /// no schedule and the activation height. Constructed directly like the rows above: the first
-    /// shape needs a funded wallet over the real FFI, and the second a wallet before NU7.
+    /// shape needs a funded wallet over the real FFI, and the second a wallet before a network upgrade.
     func testRestartOutcomeDecode() throws {
         let waiting = FfiMigrationRestartOutcome(schedule: nil, replan_after_height: 3_543_405)
         XCTAssertEqual(

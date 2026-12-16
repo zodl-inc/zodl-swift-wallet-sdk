@@ -1065,7 +1065,7 @@ public protocol Synchronizer: AnyObject {
     // `submitNoteSplit` and the propose/sign/store family are pre-drive consent flows — a user
     // approving a plan that does not exist yet — so there is no instruction for them to carry.
     //
-    // While the wallet's tip plus one is below NU7 activation, that lane starts nothing: each member that
+    // While the wallet's tip plus one is below the upcoming network upgrade's activation, that lane starts nothing: each member that
     // plans, builds, signs, stores or rebuilds a scheduled run (`prepareNoteSplit`,
     // `submitNoteSplit`, `proposeMigrationTransfers`, `signAndStoreMigrationSchedule`,
     // `refreshStaleMigrationTransfers`, and the PCZT create/store members) throws
@@ -1124,7 +1124,7 @@ public protocol Synchronizer: AnyObject {
     /// - `.reevaluate` — surfaced first, before any actionable step, while a broadcast-rejection
     ///   report is open → sync and call this again so the engine can adjudicate against the newly
     ///   scanned data; it keeps answering this until the scan reaches the rejecting node's tip.
-    ///   Around the NU7 activation it is also the answer while the wallet's scan has not reached
+    ///   Around a network upgrade's activation it is also the answer while the wallet's scan has not reached
     ///   the last block before it, and the run's unmined transactions built for the branch before
     ///   it may already have been sent → sync and call this again.
     /// - `.replan` — the run's plan was undercut past the committed threshold and the verdict is
@@ -1150,7 +1150,7 @@ public protocol Synchronizer: AnyObject {
     ///   "stop polling" (its outlook is always `nil`). It is per-run, never "nothing left to
     ///   migrate": whether a migratable balance remains is answered by
     ///   ``proposeMigrationTransfers(accountUUID:)`` (an empty schedule means no).
-    /// - `.pausedForNetworkUpgrade` — the engine's step is one the NU7 network-upgrade gate holds
+    /// - `.pausedForNetworkUpgrade` — the engine's step is one the network-upgrade gate holds
     ///   back at the wallet's chain tip plus one → do nothing now: no broadcast, proof, rebuild or re-plan,
     ///   and no retry loop. Show the run as paused for the upgrade, sync as usual, and call this
     ///   again as the chain tip advances. The step carries the activation height and no outlook.
@@ -1162,7 +1162,7 @@ public protocol Synchronizer: AnyObject {
     /// - Parameter accountUUID: the account whose next step is of interest.
     func migrationAdvanceStep(accountUUID: AccountUUID) async throws -> MigrationAdvance?
 
-    /// For INTERNAL builds only: turns the NU7 network-upgrade gate's bypass on or off, so the
+    /// For INTERNAL builds only: turns the network-upgrade gate's bypass on or off, so the
     /// migration can be exercised on a network before the upgrade activates. A production build
     /// must never turn it on.
     ///
@@ -1192,7 +1192,7 @@ public protocol Synchronizer: AnyObject {
     /// ``MigrationAvailability/Phase/available`` offers both the scheduled and the immediate
     /// migration, and ``MigrationAvailability/Phase/pausedUntilNetworkUpgrade`` only the immediate one.
     ///
-    /// WALLET-scoped, so it takes no account: the NU7 network-upgrade gate depends on the chain
+    /// WALLET-scoped, so it takes no account: the network-upgrade gate depends on the chain
     /// alone. It is judged at the wallet's own chain tip, plus one, and never at the sync server's
     /// height or a wall-clock estimate, and it makes no network request, so it can be asked as
     /// often as the interface needs. It is the same judgment the calls that plan, build, sign,
@@ -1203,11 +1203,11 @@ public protocol Synchronizer: AnyObject {
     /// height. With the bypass on (``setMigrationNetworkUpgradeGateBypass(_:)``, internal builds
     /// only) the phase is ``MigrationAvailability/Phase/available`` at every height.
     ///
-    /// A network with no NU7 activation height is always available, with a `nil`
+    /// A network with no gated network upgrade is always available, with a `nil`
     /// ``MigrationAvailability/activationHeight``.
     /// - Throws: ``ZcashError/rustMigrationAvailability(_:)`` if the rust layer returns an error,
     ///   notably when the wallet has no chain tip yet (sync at least once first) on a network that
-    ///   has an NU7 activation height and the bypass is off.
+    ///   has a gated network upgrade and the bypass is off.
     func migrationAvailability() async throws -> MigrationAvailability
 
     /// Live migration progress for `accountUUID`, or `nil` when no snapshot is reportable:
@@ -1418,7 +1418,7 @@ public protocol Synchronizer: AnyObject {
     /// Any subsequent propose/prepare call for the same account supersedes previously returned
     /// proposal handles — commit calls carrying an older handle throw `ZcashError.migrationPlanStale`.
     /// - Parameter accountUUID: the account to prepare a note split for.
-    /// - Throws: ``ZcashError/migrationPausedUntilNetworkUpgrade(_:)`` before the NU7 network
+    /// - Throws: ``ZcashError/migrationPausedUntilNetworkUpgrade(_:)`` before the upcoming network
     ///   upgrade has activated: nothing is planned.
     func prepareNoteSplit(accountUUID: AccountUUID) async throws -> NoteSplitProposal
 
@@ -1440,7 +1440,7 @@ public protocol Synchronizer: AnyObject {
     /// - Throws: ``ZcashError/migrationBroadcastDuringSync`` if the synchronizer is actively syncing —
     ///   sync and migration broadcasts must never share a session; this is enforced by the SDK on
     ///   this call, so stop sync first. ``ZcashError/migrationPausedUntilNetworkUpgrade(_:)``
-    ///   before the NU7 network upgrade has activated: nothing is signed or broadcast. That
+    ///   before the upcoming network upgrade has activated: nothing is signed or broadcast. That
     ///   refusal comes after the connection to the submission server and the read of its height,
     ///   so the call contacts the server even then, and a server that cannot be reached
     ///   (``ZcashError/migrationTorUnavailable``, or the
@@ -1476,7 +1476,7 @@ public protocol Synchronizer: AnyObject {
     /// `ZcashError.migrationPlanStale`. An EMPTY schedule means there is nothing to migrate; after a
     /// completed run this is the "does anything remain" answer of the sequential-runs contract.
     /// - Parameter accountUUID: the account to propose a migration schedule for.
-    /// - Throws: ``ZcashError/migrationPausedUntilNetworkUpgrade(_:)`` before the NU7 network
+    /// - Throws: ``ZcashError/migrationPausedUntilNetworkUpgrade(_:)`` before the upcoming network
     ///   upgrade has activated: nothing is planned or cached.
     /// - Note: The run is sized per account — see ``estimateMigrationRuns(accountUUID:)``.
     func proposeMigrationTransfers(accountUUID: AccountUUID) async throws -> MigrationSchedule
@@ -1493,7 +1493,7 @@ public protocol Synchronizer: AnyObject {
     /// like any other transfer; call ``recordImmediateMigration(accountUUID:txid:)`` after a
     /// successful broadcast so the platform migration state machine reports it.
     ///
-    /// The NU7 gate pauses only new scheduled work, so the immediate migration remains available
+    /// The network-upgrade gate pauses only new scheduled work, so the immediate migration remains available
     /// at every height. Its submission still requires a valid consensus branch and expiry for the
     /// next block, judged against the higher of the wallet's tip and the submission server's height.
     /// - Parameter accountUUID: the account to propose the immediate migration for.
@@ -1594,7 +1594,7 @@ public protocol Synchronizer: AnyObject {
     ///     ``ImmediateMigrationProposal``, executed via ``createProposedTransactions(proposal:spendingKey:)``
     ///     / ``createPCZTFromProposal(accountUUID:proposal:)`` like any other transfer.
     ///   - usk: the account's unified spending key.
-    /// - Throws: ``ZcashError/migrationPausedUntilNetworkUpgrade(_:)`` before the NU7 network
+    /// - Throws: ``ZcashError/migrationPausedUntilNetworkUpgrade(_:)`` before the upcoming network
     ///   upgrade has activated: nothing is signed or stored. `ZcashError.migrationPlanStale` when
     ///   nothing is committed and the identified plan is missing (process restart between propose
     ///   and confirm) or superseded by a later propose/prepare call — re-propose and re-display;
@@ -1727,7 +1727,7 @@ public protocol Synchronizer: AnyObject {
     /// persists. The fresh plan is sized the way the account is sized NOW, which is also how a run
     /// committed under an earlier sizing moves onto the current one.
     ///
-    /// Before the NU7 network upgrade has activated, judged at the wallet's own chain tip, no new
+    /// Before the upcoming network upgrade has activated, judged at the wallet's own chain tip, no new
     /// scheduled run is planned: the run is cancelled all the same and the call succeeds with
     /// ``MigrationRestartOutcome/cancelledUntilNetworkUpgrade(activationHeight:)``, carrying the
     /// activation height to wait for. A plan proposed before the restart can no longer be committed
@@ -1741,7 +1741,7 @@ public protocol Synchronizer: AnyObject {
 
     /// Cancels `accountUUID`'s pending run and nothing more: no fresh plan is made.
     ///
-    /// This is how a host ends a run the NU7 network upgrade interrupted
+    /// This is how a host ends a run a network upgrade interrupted
     /// (``MigrationAdvanceStep/interruptedByNetworkUpgrade(activationHeight:)``): cancel it, then
     /// offer the user a new migration, which is built for the consensus branch the chain is on. The
     /// run is persisted as cancelled and eligible advisory note reservations are released. Recorded
@@ -1754,7 +1754,7 @@ public protocol Synchronizer: AnyObject {
     /// stop polling it.
     ///
     /// ``restartCurrentMigrationStep(accountUUID:)`` cancels the same way and then plans. This call
-    /// plans nothing, so the NU7 network-upgrade gate never refuses it, at any height. With no run
+    /// plans nothing, so the network-upgrade gate never refuses it, at any height. With no run
     /// pending it succeeds and changes no stored run, so a host may retry it. (A terminal run keeps
     /// its status, though a reservation it still holds is released.)
     /// - Parameter accountUUID: the account whose run to cancel.
@@ -1788,9 +1788,9 @@ public protocol Synchronizer: AnyObject {
     ///     ``createUnsignedMigrationTransferPCZTs(accountUUID:for:)`` /
     ///     ``storeSignedMigrationSchedulePCZTs(accountUUID:_:)`` ceremony re-serves and completes
     ///     them.
-    /// - Throws: ``ZcashError/migrationPausedUntilNetworkUpgrade(_:)`` before the NU7 network
+    /// - Throws: ``ZcashError/migrationPausedUntilNetworkUpgrade(_:)`` before the upcoming network
     ///   upgrade has activated: nothing is rebuilt. That gate is judged first, at the wallet's
-    ///   chain tip, so on a network that has an NU7 activation height, and unless the bypass is
+    ///   chain tip, so on a network that has a gated network upgrade, and unless the bypass is
     ///   on, a wallet that has no chain tip yet throws
     ///   ``ZcashError/rustMigrationRefreshStaleTransfers(_:)`` (sync first) even where there is
     ///   nothing to refresh (no stored run, or a terminal one). Notably otherwise, a
@@ -1815,7 +1815,7 @@ public protocol Synchronizer: AnyObject {
     ///     native side, and only when this call is the one creating the run (no stored run, or a
     ///     terminal one) — the display fields are never echoed back, and the ordinary resume case
     ///     does not consult the handle at all.
-    /// - Throws: ``ZcashError/migrationPausedUntilNetworkUpgrade(_:)`` before the NU7 network
+    /// - Throws: ``ZcashError/migrationPausedUntilNetworkUpgrade(_:)`` before the upcoming network
     ///   upgrade has activated: nothing is built. `ZcashError.migrationPlanStale` when this call
     ///   is creating the run and the identified plan is missing (process restart between propose
     ///   and confirm) or superseded by a later propose/prepare call — re-propose and re-display
@@ -1829,7 +1829,7 @@ public protocol Synchronizer: AnyObject {
     /// - Parameters:
     ///   - accountUUID: the account the PCZTs belong to.
     ///   - signed: the externally signed preparation PCZTs, each paired with its engine id.
-    /// - Throws: ``ZcashError/migrationPausedUntilNetworkUpgrade(_:)`` before the NU7 network
+    /// - Throws: ``ZcashError/migrationPausedUntilNetworkUpgrade(_:)`` before the upcoming network
     ///   upgrade has activated: nothing is stored.
     func storeSignedNoteSplitPCZTs(accountUUID: AccountUUID, _ signed: [MigrationSignedTransferPczt]) async throws -> PreparedMigrationTransfer
 
@@ -1845,7 +1845,7 @@ public protocol Synchronizer: AnyObject {
     ///     case where this call is the one creating the run (no stored run, or a terminal one) —
     ///     the display fields are never echoed back, and the ordinary resume case does not consult
     ///     the handle at all.
-    /// - Throws: ``ZcashError/migrationPausedUntilNetworkUpgrade(_:)`` before the NU7 network
+    /// - Throws: ``ZcashError/migrationPausedUntilNetworkUpgrade(_:)`` before the upcoming network
     ///   upgrade has activated: nothing is built. `ZcashError.migrationPlanStale` when this call
     ///   is creating the run and the identified plan is missing (process restart) or superseded
     ///   by a later propose/prepare call — re-propose and re-display; rust-layer errors
@@ -1860,7 +1860,7 @@ public protocol Synchronizer: AnyObject {
     /// - Parameters:
     ///   - accountUUID: the account the PCZTs belong to.
     ///   - signed: the full set of externally signed transfer PCZTs.
-    /// - Throws: ``ZcashError/migrationPausedUntilNetworkUpgrade(_:)`` before the NU7 network
+    /// - Throws: ``ZcashError/migrationPausedUntilNetworkUpgrade(_:)`` before the upcoming network
     ///   upgrade has activated: nothing is stored.
     func storeSignedMigrationSchedulePCZTs(accountUUID: AccountUUID, _ signed: [MigrationSignedTransferPczt]) async throws
 

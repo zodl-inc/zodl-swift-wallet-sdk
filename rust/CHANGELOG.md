@@ -605,7 +605,7 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or was never attempted; transactions already broadcast are unaffected on-chain and may still mine.
   A proposal previewed earlier can no longer be committed
   (`MIGRATION_PLAN_STALE`). Unlike `zcashlc_migration_restart_step`, which cancels the same way, it
-  plans nothing. It is never refused before the NU7 activation, so it takes no
+  plans nothing. It is never refused before a gated activation, so it takes no
   `upgrade_gate_bypass` and needs no chain tip. With no run pending it succeeds and changes no stored
   run. Afterwards `zcashlc_migration_advance_step` answers `ZCASHLC_ADVANCE_STEP_COMPLETE` for the run,
   whatever the chain tip: this is how a run that `ZCASHLC_ADVANCE_STEP_INTERRUPTED_BY_NETWORK_UPGRADE`
@@ -616,13 +616,14 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   network request. It returns an `FfiMigrationAvailability`, freed with
   `zcashlc_free_migration_availability`: `phase` is `ZCASHLC_MIGRATION_AVAILABLE` (`0`, both the
   scheduled and the immediate lane may start), `ZCASHLC_MIGRATION_PAUSED_UNTIL_UPGRADE` (`1`, the
-  next block is before NU7: new scheduled work is paused); `activation_height` is the network's NU7
-  activation height in both phases, `-1` when it has none; `immediate_available` is always `true`,
+  next block is before a gated network upgrade: new scheduled work is paused); `activation_height` is
+  the gated activation height in both phases (the upcoming gated activation at the next height,
+  otherwise the last one; with the bypass the first), `-1` when the network has none; `immediate_available` is always `true`,
   retained for FFI compatibility. Valid committed transactions may still be proved and broadcast
   before activation. It judges the same gate as the calls refused with `MIGRATION_PAUSED_UNTIL_UPGRADE`.
   `upgrade_gate_bypass` is for internal builds: `true` makes the phase `0` at every height. A wallet
-  with no chain tip, on a network that has an NU7 activation height and without the bypass, returns
-  NULL with the last error set ("sync first"); with the bypass, or on a network with no NU7
+  with no chain tip, on a network that has a gated activation height and without the bypass, returns
+  NULL with the last error set ("sync first"); with the bypass, or on a network with no gated
   activation height, no tip is read.
 - `zcashlc_ohttp_third_party_carried_authority`: `:authority` of a carried host, or NULL.
 - `zcashlc_ohttp_third_party_refresh_before_refusing`: true when a refresh is worth trying first.
@@ -638,6 +639,19 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The librustzcash crates, `pczt_ledger` and the voting crates are pinned to their NU8 branches, so the
+  library knows NU8 (mainnet activation 3,685,000). The `zcashlc_set_custom_network` signature is
+  unchanged: a custom network never activates NU8, so its consensus branch stays NU7's however far its
+  chain goes.
+- The migration heights carry the activation height of the next gated network upgrade, which between
+  NU7 and NU8 is NU8's: 3,685,000 on mainnet and 4,726,000 on testnet, where they carried NU7's.
+  This changes the values of `FfiMigrationAvailability.activation_height`,
+  `FfiMigrationAdvanceStep.network_upgrade_height` and `FfiMigrationRestartOutcome.replan_after_height`,
+  and the height after the colon of `MIGRATION_PAUSED_UNTIL_UPGRADE:<activation height>`. Once the
+  gate is open, `activation_height` reports the last gated activation, and with
+  `upgrade_gate_bypass` the first. No struct layout or signature changes. A scheduled run that is
+  already committed keeps broadcasting what it has built, but rebuilding an expired transaction,
+  and replanning after a restart, wait until NU8 activates; immediate migration continues.
 - `FfiSlipstreamSnapshot.progress_permille` (from `zcashlc_slipstream_snapshot`) reports a
   catch-up's own progress. When the wallet is not recovering and more than 100 blocks are
   queued, it starts at 0 and climbs to 1000 over the catch-up, where it used to stay at 1000 for
@@ -829,7 +843,7 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     height than the base network does. The message names both branches and the height. Note
     selection resolves its note version through the registered activation heights, but delegation
     validates the snapshot branch against the base network's schedule and refuses any other.
-    NU6.3 and NU7 snapshots are supported while TX1 retains its fixed NU6.3 signing profile.
+    NU6.3, NU7 and NU8 snapshots are supported while TX1 retains its fixed NU6.3 signing profile.
     A standard network is unaffected because both schedules agree. The voting crate's regtest
     schedule activates NU6.3 at height 10 and NU7 at height 11; registered custom heights must
     select the same branch at the round's snapshot height. See `MIGRATING.md`.
@@ -1016,15 +1030,15 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `zcashlc_migration_*` calls no longer replay its rows into the migration state first. Rejection
   marks a wallet never replayed are discarded; the engine re-adjudicates the affected transfers on
   their next broadcast attempt.
-- `zcashlc_migration_advance_step` holds back the engine's step around the NU7 network upgrade,
+- `zcashlc_migration_advance_step` holds back the engine's step around each gated network upgrade,
   judged at the height after the wallet's own chain tip and never at `estimated_tip`, and takes a
   trailing `upgrade_gate_bypass: bool`. `FfiMigrationAdvanceStep` gains a final field,
   `network_upgrade_height: i64`, which a caller that builds the struct itself must now provide. Two
   steps are new, exported as `ZCASHLC_ADVANCE_STEP_PAUSED_FOR_NETWORK_UPGRADE` (`8`) and
-  `ZCASHLC_ADVANCE_STEP_INTERRUPTED_BY_NETWORK_UPGRADE` (`9`). Both carry the NU7 activation height in
+  `ZCASHLC_ADVANCE_STEP_INTERRUPTED_BY_NETWORK_UPGRADE` (`9`). Both carry the gated activation height in
   `network_upgrade_height` (`-1` on every other step), name no transaction (`id` is `0`) and carry no
   outlook (`next_height` is `-1`), so a `switch` over `step` needs an arm for each. A network with no
-  NU7 activation height is never gated.
+  gated activation height is never gated.
   - `PAUSED_FOR_NETWORK_UPGRADE` answers in place of a Rebuild or a Replan before activation.
     Do nothing, and ask again as the chain advances. Valid committed work may still be proved
     and broadcast before activation.
@@ -1039,7 +1053,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     It never lifts the interruption: the call still answers `INTERRUPTED_BY_NETWORK_UPGRADE`, or
     `ZCASHLC_ADVANCE_STEP_REEVALUATE` while the wallet's scan has not reached the block before the
     activation. Pass `false` to enforce the gate.
-- Until the NU7 network upgrade has activated, the calls that plan, build, sign, store or rebuild a
+- While the network-upgrade gate is closed, that is before the network's last gated upgrade (NU8
+  where the network has it, otherwise NU7), the calls that plan, build, sign, store or rebuild a
   scheduled migration run are refused: `zcashlc_migration_propose_transfers`,
   `zcashlc_migration_prepare_note_split`, `zcashlc_migration_sign_note_split`,
   `zcashlc_migration_sign_and_store_schedule`, `zcashlc_migration_create_unsigned_note_split_pczts`,
@@ -1048,11 +1063,11 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `zcashlc_migration_store_signed_schedule_pczts` and `zcashlc_migration_refresh_stale_transfers`
   return their failure value (NULL, or `false`) with the last error
   `MIGRATION_PAUSED_UNTIL_UPGRADE:<activation height>`, the height following the colon directly (for
-  example `MIGRATION_PAUSED_UNTIL_UPGRADE:3543405`). Nothing is planned, cached, built, signed or
+  example `MIGRATION_PAUSED_UNTIL_UPGRADE:3685000`). Nothing is planned, cached, built, signed or
   stored by a refused call. The gate is judged at the height after the wallet's own chain tip, so a
   wallet with no chain tip fails with the usual "sync first" error instead, and
   `zcashlc_migration_refresh_stale_transfers` is no exception even where it has nothing to refresh (no
-  stored run, or a terminal one), which it used to answer before reading any tip. A network with no NU7
+  stored run, or a terminal one), which it used to answer before reading any tip. A network with no gated
   activation height is never gated. Each of the nine, and `zcashlc_migration_restart_step`, takes a
   trailing `upgrade_gate_bypass: bool`, which every existing call site must now pass. It is for
   internal builds: `true` lets the call through at every height. Pass `false` to enforce the gate. The
@@ -1064,10 +1079,10 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `{ schedule: *mut FfiMigrationSchedule, replan_after_height: i64 }`, in place of the
   `*mut FfiMigrationSchedule`. Free it with the new `zcashlc_free_migration_restart_outcome`, which
   also frees the schedule, and no longer with `zcashlc_free_migration_schedule`. The call still cancels
-  the stored run first. From the NU7 activation on, or with `upgrade_gate_bypass`, it then plans as
-  before: `schedule` is the fresh plan and `replan_after_height` is `-1`. Before the activation it
-  plans nothing and succeeds with no last error: `schedule` is NULL, `replan_after_height` is the NU7
-  activation height a new scheduled plan waits for, and a plan proposed earlier can no longer be
+  the stored run first. Once the gate is open, or with `upgrade_gate_bypass`, it then plans as
+  before: `schedule` is the fresh plan and `replan_after_height` is `-1`. While the gate is closed it
+  plans nothing and succeeds with no last error: `schedule` is NULL, `replan_after_height` is the
+  gated activation height a new scheduled plan waits for, and a plan proposed earlier can no longer be
   committed (`MIGRATION_PLAN_STALE`).
 - `zcashlc_migration_take_broadcast_transaction`, `zcashlc_migration_take_preparation_by_txid` and
   `zcashlc_migration_sign_note_split` check the transaction they hand back against the block it would

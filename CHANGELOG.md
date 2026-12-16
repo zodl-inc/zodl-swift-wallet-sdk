@@ -6,6 +6,54 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 # Unreleased
 
+# 8.2.1 - 2026-12-15
+
+## Added
+
+- `ZcashSDK.nu8ConsensusBranchID`, the consensus branch ID of the NU8 network upgrade (`0x42E13092`).
+
+## Changed
+
+- The SDK supports the NU8 network upgrade, which activates at height 3,685,000 on mainnet and
+  4,726,000 on testnet. From activation it accepts the NU8 consensus branch ID that lightwalletd
+  reports, builds transactions for the NU8 branch, and reads transactions that carry it. SDK 8.2.0
+  and earlier stop syncing at NU8 activation with `ZcashError.compactBlockProcessorWrongConsensusBranchId`
+  (ZCBPEO0011) on every sync cycle.
+- Scheduled pool migration pauses until NU8 activates, as it did before NU7: a scheduled run must not
+  straddle the upgrade, because its transactions are built for one consensus branch. Until then the
+  calls that plan, build, sign or store a scheduled run throw
+  `ZcashError.migrationPausedUntilNetworkUpgrade(_:)`, which 8.2.0 stopped throwing once NU7
+  activated. Immediate migration continues. A scheduled run that is already committed keeps
+  broadcasting what it has built, but rebuilding an expired transaction, and replanning after a
+  restart, wait until NU8 activates.
+- Between NU7 and NU8 the migration heights carry NU8's activation height, 3,685,000 on mainnet and
+  4,726,000 on testnet, where they carried NU7's: `MigrationAvailability.activationHeight`,
+  `MigrationAdvanceStep.pausedForNetworkUpgrade(activationHeight:)`,
+  `MigrationRestartOutcome.cancelledUntilNetworkUpgrade(activationHeight:)` and
+  `ZcashError.migrationPausedUntilNetworkUpgrade(_:)`. No type or signature changes. A host that
+  shows or compares these heights needs no edit, but must no longer assume that they are NU7's.
+- From NU8 activation a transaction may not add value to the Sapling pool (ZIP 219). Creating a
+  transaction that pays a Sapling address from funds outside the Sapling pool fails while the
+  transaction is created, before anything is broadcast.
+
+## Checkpoints
+
+Mainnet
+
+````
+Sources/ZODLSwiftWalletSDK/Resources/checkpoints/mainnet/3617500.json
+...
+Sources/ZODLSwiftWalletSDK/Resources/checkpoints/mainnet/3677500.json
+````
+
+Testnet
+
+````
+Sources/ZODLSwiftWalletSDK/Resources/checkpoints/testnet/4680000.json
+...
+Sources/ZODLSwiftWalletSDK/Resources/checkpoints/testnet/4740000.json
+````
+
 # 8.2.0 - 2026-11-27
 
 ## Added

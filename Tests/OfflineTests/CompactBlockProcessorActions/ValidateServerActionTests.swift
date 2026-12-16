@@ -333,6 +333,52 @@ final class ValidateServerActionTests: ZcashTestCase {
         XCTAssertFalse(serviceMock.getTreeStateModeCalled, "A tip before NU6.3 activation is not expected to be probed.")
     }
 
+    // MARK: - NU8 activation on mainnet
+
+    /// The mainnet height at which NU8 activates (also pinned by `ConsensusBranchIDTests`).
+    private let mainnetNU8ActivationHeight: UInt64 = 3_685_000
+
+    func testValidateServerAction_MainnetServerOnNU8Passes() async throws {
+        let localBranchID = try mainnetBranchIDAtNU8Activation()
+        underlyingChainName = "main"
+        underlyingNetworkType = .mainnet
+        underlyingSaplingActivationHeight = nil
+        underlyingBlockHeight = mainnetNU8ActivationHeight
+        underlyingConsensusBranchID = "42e13092"
+        underlyingLocalConsensusBranchID = localBranchID
+        underlyingIronwoodTree = "01"
+
+        await assertProbeAcceptsServer()
+    }
+
+    func testValidateServerAction_MainnetServerStillOnNU7AtActivationFails() async throws {
+        let localBranchID = try mainnetBranchIDAtNU8Activation()
+        underlyingChainName = "main"
+        underlyingNetworkType = .mainnet
+        underlyingBlockHeight = mainnetNU8ActivationHeight
+        underlyingConsensusBranchID = "77190ad9"
+        underlyingLocalConsensusBranchID = localBranchID
+        underlyingIronwoodTree = "01"
+
+        let validateServerAction = setupAction()
+
+        do {
+            _ = try await validateServerAction.run(with: ActionContextMock.default()) { _ in }
+            XCTFail("A server still on NU7 at the NU8 activation height is expected to fail.")
+        } catch let ZcashError.compactBlockProcessorWrongConsensusBranchId(expected, found) {
+            XCTAssertEqual(expected, 0x42e1_3092)
+            XCTAssertEqual(found, 0x7719_0ad9)
+        } catch {
+            XCTFail("Expected ZcashError.compactBlockProcessorWrongConsensusBranchId but got \(error).")
+        }
+    }
+
+    /// What the real mainnet rules answer for the NU8 activation height.
+    private func mainnetBranchIDAtNU8Activation() throws -> ConsensusBranchID {
+        let backend = ZcashRustBackend.makeForTests(fsBlockDbRoot: Environment.uniqueTestTempDirectory, networkType: .mainnet)
+        return try backend.consensusBranchIdFor(height: Int32(mainnetNU8ActivationHeight))
+    }
+
     /// The height at which NU6.3 activates on testnet, read from the SDK instead of copied here.
     private func testnetIronwoodActivationHeight() throws -> UInt64 {
         UInt64(try XCTUnwrap(ZcashNetworkBuilder.network(for: .testnet).ironwoodActivationHeight))

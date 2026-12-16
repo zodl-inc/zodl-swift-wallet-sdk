@@ -593,7 +593,7 @@ protocol ZcashRustBackendWelding {
     /// - Throws: `rustMigrationBlockRateSamples` if the rust layer returns an error.
     func migrationBlockRateSamples(window: UInt32) async throws -> [MigrationBlockRateSample]
 
-    /// What the migration may start at the wallet's next height, the NU7 network-upgrade gate's
+    /// What the migration may start at the wallet's next height, the network-upgrade gate's
     /// phase for the app to decide which options to offer (see ``MigrationAvailability``).
     /// Wallet-scoped, not account-scoped: the gate depends on the chain alone, so the read takes no
     /// account and opens the wallet read-only. It is judged at the wallet's own chain tip, plus
@@ -606,7 +606,7 @@ protocol ZcashRustBackendWelding {
     /// one of the per-account backends the host's shared holder reaches, and passes that holder's
     /// value.
     /// - Throws: `rustMigrationAvailability` if the rust layer returns an error, notably when the
-    ///   wallet has no chain tip yet (sync first) on a network that has an NU7 activation height
+    ///   wallet has no chain tip yet (sync first) on a network that has a gated network upgrade
     ///   and the bypass is off.
     func migrationAvailability(upgradeGateBypass: Bool) async throws -> MigrationAvailability
 
@@ -674,7 +674,7 @@ protocol ZcashRustBackendWelding {
     ///
     /// Any subsequent propose/prepare call for the same account supersedes previously returned
     /// proposal handles — commit calls carrying an older handle throw `migrationPlanStale`.
-    /// - Throws: `migrationPausedUntilNetworkUpgrade` before the NU7 network upgrade has activated
+    /// - Throws: `migrationPausedUntilNetworkUpgrade` before the upcoming network upgrade has activated
     ///   (nothing is planned or cached) unless the backend's upgrade-gate bypass is on;
     ///   `rustMigrationPrepareNoteSplit` if the rust layer returns an error.
     func migrationPrepareNoteSplit(for account: AccountUUID) async throws -> NoteSplitProposal
@@ -693,7 +693,7 @@ protocol ZcashRustBackendWelding {
     /// the committed run and the proof stay.
     /// - Parameter submissionServerHeight: the latest block height the submission server reported,
     ///   read on the connection the transaction will go over.
-    /// - Throws: `migrationPausedUntilNetworkUpgrade` before the NU7 network upgrade has activated
+    /// - Throws: `migrationPausedUntilNetworkUpgrade` before the upcoming network upgrade has activated
     ///   (nothing is signed) unless the backend's upgrade-gate bypass is on; `migrationPlanStale`
     ///   when the identified plan is missing (process restart between propose and confirm) or
     ///   superseded by a later propose/prepare call, and no resumable run is stored — re-propose
@@ -749,7 +749,7 @@ protocol ZcashRustBackendWelding {
     func estimateMigrationRuns(accountUUID: AccountUUID) async throws -> MigrationRunEstimate
 
     /// The full migration schedule for the spendable Orchard balance.
-    /// - Throws: `migrationPausedUntilNetworkUpgrade` before the NU7 network upgrade has activated
+    /// - Throws: `migrationPausedUntilNetworkUpgrade` before the upcoming network upgrade has activated
     ///   (nothing is planned or cached) unless the backend's upgrade-gate bypass is on;
     ///   `rustMigrationProposeTransfers` if the rust layer returns an error.
     func migrationProposeTransfers(for account: AccountUUID) async throws -> MigrationSchedule
@@ -785,7 +785,7 @@ protocol ZcashRustBackendWelding {
     /// `migrationPlanStale`. A fresh commit signs exactly the cached plan the handle identifies;
     /// the resume/no-op case does not consult the handle (the stored run is durable, already
     /// handle-verified state).
-    /// - Throws: `migrationPausedUntilNetworkUpgrade` before the NU7 network upgrade has activated
+    /// - Throws: `migrationPausedUntilNetworkUpgrade` before the upcoming network upgrade has activated
     ///   (nothing is signed or stored) unless the backend's upgrade-gate bypass is on;
     ///   `migrationPlanStale` when nothing is committed and the identified plan is missing
     ///   (process restart) or superseded by a later propose/prepare call — re-propose and
@@ -945,7 +945,7 @@ protocol ZcashRustBackendWelding {
     /// the live balance for the re-confirm lane, sized the way the account is sized now — which is
     /// also how a run planned under an earlier sizing moves onto the current one.
     ///
-    /// Before the NU7 network upgrade has activated (judged at the wallet's own next height, and
+    /// Before the upcoming network upgrade has activated (judged at the wallet's own next height, and
     /// unless the backend's upgrade-gate bypass is on) nothing is planned: the run is cancelled and
     /// the answer is ``MigrationRestartOutcome/cancelledUntilNetworkUpgrade(activationHeight:)``,
     /// a success. Otherwise it is ``MigrationRestartOutcome/replanned(_:)`` with the fresh
@@ -960,7 +960,7 @@ protocol ZcashRustBackendWelding {
     /// mined. A plan proposed earlier can no longer be committed. Unlike ``migrationRestartStep(for:)``, which cancels the same way, no new plan
     /// is made.
     ///
-    /// Never gated by the NU7 network-upgrade gate (it ends a run, it starts nothing), so the
+    /// Never gated by the network-upgrade gate (it ends a run, it starts nothing), so the
     /// backend's upgrade-gate bypass plays no part. With no run pending the call succeeds and
     /// changes no stored run.
     /// - Throws: `rustMigrationCancelRun` if the rust layer returns an error.
@@ -983,7 +983,7 @@ protocol ZcashRustBackendWelding {
     /// to re-display (a rebuilt transfer's fresh scheduled/expiry heights exist nowhere else).
     /// With nothing expired the current stored schedule comes back unchanged; with no stored run,
     /// or a terminal (completed or cancelled) one, the schedule is empty.
-    /// - Throws: `migrationPausedUntilNetworkUpgrade` before the NU7 network upgrade has activated
+    /// - Throws: `migrationPausedUntilNetworkUpgrade` before the upcoming network upgrade has activated
     ///   (nothing is rebuilt) unless the backend's upgrade-gate bypass is on;
     ///   `rustMigrationRefreshStaleTransfers` if the rust layer returns an error — notably when an
     ///   expired transfer's funding note was spent outside the migration, where the message names
@@ -1001,7 +1001,7 @@ protocol ZcashRustBackendWelding {
     /// non-terminal run; replaces a terminal one (the sequential-runs path). Only
     /// `schedule.proposalHandle` crosses to the native side: the run is built from exactly the
     /// cached plan the user-reviewed schedule identifies.
-    /// - Throws: `migrationPausedUntilNetworkUpgrade` before the NU7 network upgrade has activated
+    /// - Throws: `migrationPausedUntilNetworkUpgrade` before the upcoming network upgrade has activated
     ///   (nothing is built) unless the backend's upgrade-gate bypass is on; `migrationPlanStale`
     ///   when the identified plan is missing (process restart) or superseded by a later
     ///   propose/prepare call — re-propose and re-display;
@@ -1015,7 +1015,7 @@ protocol ZcashRustBackendWelding {
     /// all-or-nothing: every element must match a stored transaction awaiting its signature or
     /// nothing is persisted. Returns a STORAGE RECEIPT for the first preparation transaction (its
     /// `txid` is zeroed — the broadcastable, proven value is served by the delivery lane).
-    /// - Throws: `migrationPausedUntilNetworkUpgrade` before the NU7 network upgrade has activated
+    /// - Throws: `migrationPausedUntilNetworkUpgrade` before the upcoming network upgrade has activated
     ///   (nothing is stored) unless the backend's upgrade-gate bypass is on;
     ///   `rustMigrationStoreSignedNoteSplitPczt` if the rust layer returns an error.
     func migrationStoreSignedNoteSplitPczts(
@@ -1028,7 +1028,7 @@ protocol ZcashRustBackendWelding {
     /// exist, so the normal path here is the handle-free resume of the stored run;
     /// `schedule.proposalHandle` only gates the fresh-build case where this call is the one
     /// creating the run).
-    /// - Throws: `migrationPausedUntilNetworkUpgrade` before the NU7 network upgrade has activated
+    /// - Throws: `migrationPausedUntilNetworkUpgrade` before the upcoming network upgrade has activated
     ///   (nothing is built) unless the backend's upgrade-gate bypass is on; `migrationPlanStale`
     ///   when nothing is committed and the identified plan is missing or superseded — re-propose
     ///   and re-display; `rustMigrationCreateUnsignedTransferPczts` for other rust-layer errors.
@@ -1039,7 +1039,7 @@ protocol ZcashRustBackendWelding {
 
     /// Accepts the full set of externally signed transfer PCZTs (all-or-nothing) and, if every
     /// staged transfer is matched exactly, persists the committed schedule.
-    /// - Throws: `migrationPausedUntilNetworkUpgrade` before the NU7 network upgrade has activated
+    /// - Throws: `migrationPausedUntilNetworkUpgrade` before the upcoming network upgrade has activated
     ///   (nothing is stored) unless the backend's upgrade-gate bypass is on;
     ///   `rustMigrationStoreSignedSchedulePczts` if the rust layer returns an error.
     func migrationStoreSignedSchedulePczts(_ signed: [MigrationSignedTransferPczt], for account: AccountUUID) async throws
