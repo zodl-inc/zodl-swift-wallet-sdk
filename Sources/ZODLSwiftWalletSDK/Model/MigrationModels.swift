@@ -20,7 +20,7 @@ import Foundation
 /// re-plans, and a proven, due transaction broadcasts ahead of any new proving work (its
 /// broadcast window is the scarcer resource; proving can happen on any later wake-up).
 ///
-/// The NU7 network-upgrade gate answers around that order, judged at the wallet's own chain tip
+/// The network-upgrade gate answers around that order, judged at the wallet's own chain tip
 /// alone: ``interruptedByNetworkUpgrade(activationHeight:)`` once the upgrade has stranded the run
 /// (``reevaluate`` while the wallet's scan cannot yet say whether it has), and
 /// ``pausedForNetworkUpgrade(activationHeight:)`` in place of a step the gate holds back. Neither
@@ -109,14 +109,14 @@ public enum MigrationAdvanceStep: Equatable, Sendable {
     /// asks for nothing but a sync; the engine keeps answering this until the scan reaches the
     /// tip the rejecting node reported. See the type doc's discharge mapping.
     ///
-    /// It is also the answer around the NU7 network upgrade while the wallet's scan has not
+    /// It is also the answer around a network upgrade while the wallet's scan has not
     /// reached the last block before the activation, and every transaction of the run that is
     /// built for the consensus branch before it and not yet mined may already have been sent: the
     /// wallet cannot yet tell a finished run from a stranded one. Sync and ask again; the answer
     /// becomes ``interruptedByNetworkUpgrade(activationHeight:)`` once the scan has passed that
     /// block without finding them.
     case reevaluate
-    /// New scheduled work is PAUSED for the NU7 upgrade, which activates at `activationHeight`.
+    /// New scheduled work is PAUSED for the upcoming network upgrade, which activates at `activationHeight`.
     /// Do not rebuild or re-plan now.
     ///
     /// The gate holds back steps that build new scheduled work before activation, because those
@@ -128,7 +128,7 @@ public enum MigrationAdvanceStep: Equatable, Sendable {
     /// usual, and crank again as the wallet's chain tip advances. See the type doc's discharge
     /// mapping.
     case pausedForNetworkUpgrade(activationHeight: BlockHeight)
-    /// The run was INTERRUPTED by the NU7 network upgrade at `activationHeight`: the wallet's tip
+    /// The run was INTERRUPTED by the network upgrade at `activationHeight`: the wallet's tip
     /// plus one has reached activation, so the next candidate block uses the new consensus branch.
     /// An unmined transaction of the run uses the old branch, so the run cannot complete. Other
     /// transactions may already have mined or may still mine; not every input becomes available at once.
@@ -713,7 +713,7 @@ public struct MigrationSchedule: Equatable, Sendable, Codable {
 /// What `Synchronizer.restartCurrentMigrationStep(accountUUID:)` came to.
 ///
 /// A restart always cancels the account's stored run. Whether it then plans a new one depends on
-/// the NU7 network upgrade: a scheduled run spreads its transactions over many blocks and each is
+/// the network upgrade: a scheduled run spreads its transactions over many blocks and each is
 /// built for the consensus branch of the block it is built under. While the wallet's tip plus one
 /// is below activation no new scheduled run is planned, built, signed or stored.
 public enum MigrationRestartOutcome: Equatable, Sendable {
@@ -724,7 +724,7 @@ public enum MigrationRestartOutcome: Equatable, Sendable {
     /// restrict selection until the wallet's expiry and scan rules allow it.
     case replanned(MigrationSchedule)
     /// The run was cancelled and no new plan was made, because the wallet's next block is before
-    /// NU7. The upgrade activates at `activationHeight`: offer the user a new migration once the
+    /// the upcoming network upgrade. It activates at `activationHeight`: offer the user a new migration once the
     /// wallet's tip plus one reaches that height. Until then the calls that plan, build, sign or store a
     /// scheduled run throw ``ZcashError/migrationPausedUntilNetworkUpgrade(_:)``, and a plan
     /// proposed before the restart can no longer be committed.
@@ -737,14 +737,14 @@ public enum MigrationRestartOutcome: Equatable, Sendable {
 ///
 /// A transaction commits to the consensus branch it was built for, and a block accepts only
 /// transactions of the branch its own height is under. The scheduled lane builds a whole run ahead
-/// of time and sends it over many blocks, so a run started before the NU7 network upgrade activates
+/// of time and sends it over many blocks, so a run started before a network upgrade activates
 /// would be stranded by it. The immediate lane is one transaction, sent at once. The phase follows
 /// from that, judged at the wallet's own chain tip alone.
 public struct MigrationAvailability: Equatable, Sendable {
-    /// Where the wallet's next height stands against the NU7 network upgrade.
+    /// Where the wallet's next height stands against the network upgrade the gate is about.
     public enum Phase: Equatable, Sendable {
-        /// Both lanes may start: the network has no NU7 activation height, the wallet's next block
-        /// is under NU7 already, or the host turned the upgrade gate's bypass on (internal builds
+        /// Both lanes may start: the network has no gated network upgrade, the wallet's next block
+        /// is at or past the last one already, or the host turned the upgrade gate's bypass on (internal builds
         /// only).
         case available
         /// The next block is before activation. The scheduled lane may not start, and the calls
@@ -753,9 +753,10 @@ public struct MigrationAvailability: Equatable, Sendable {
         case pausedUntilNetworkUpgrade
     }
 
-    /// Where the wallet's next height stands against the NU7 network upgrade.
+    /// Where the wallet's next height stands against the network upgrade the gate is about.
     public let phase: Phase
-    /// The NU7 activation height of the wallet's network, in every phase, or `nil` when the
+    /// The activation height of the network upgrade the gate is about, in every phase: the
+    /// upcoming one, otherwise the last (with the bypass, the first gated one). `nil` when the
     /// network has none (and then the phase is always ``Phase/available``).
     public let activationHeight: BlockHeight?
     /// Whether the immediate lane, one transaction that migrates the whole balance, may start.

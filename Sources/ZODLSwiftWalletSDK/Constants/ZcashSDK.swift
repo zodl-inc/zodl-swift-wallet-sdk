@@ -152,6 +152,10 @@ public enum ZcashSDK {
     /// host that names the active consensus era reads it from the SDK instead of copying a literal.
     public static let nu7ConsensusBranchID: ConsensusBranchID = 0x7719_0ad9
 
+    /// The consensus branch ID of NU8, published for the same reason as ``nu7ConsensusBranchID``. It activates at
+    /// height 3,685,000 on mainnet and 4,726,000 on testnet.
+    public static let nu8ConsensusBranchID: ConsensusBranchID = 0x42e1_3092
+
     /// The number of zatoshi that equal 1 ZEC.
     public static let zatoshiPerZEC: BlockHeight = 100_000_000
 

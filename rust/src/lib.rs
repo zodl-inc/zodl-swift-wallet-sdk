@@ -7063,6 +7063,7 @@ pub extern "C" fn zcashlc_set_custom_network(
         nu6_2: height(nu6_2),
         nu6_3: height(nu6_3),
         nu7: height(nu7),
+        nu8: None,
     };
 
     match CUSTOM_PARAMS.write() {
@@ -7238,6 +7239,34 @@ mod tests {
         assert_eq!(params.activation_height(NetworkUpgrade::Nu7), None);
     }
 
+    /// NU8 is not part of the FFI contract of a custom network: the network a host registers
+    /// never activates it, so the branch id stays NU7's however far past NU7 the chain goes.
+    #[test]
+    fn the_custom_network_never_activates_nu8() {
+        let _custom_network = lock_custom_network();
+
+        assert!(zcashlc_set_custom_network(
+            NETWORK_ID_REGTEST,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            100,
+            300,
+        ));
+        let params = parse_network(NETWORK_ID_REGTEST).unwrap();
+        assert_eq!(params.activation_height(NetworkUpgrade::Nu8), None);
+        assert_eq!(
+            BranchId::for_height(&params, BlockHeight::from_u32(10_000_000)),
+            BranchId::Nu7
+        );
+    }
+
     /// A custom-parameter network is a test deployment even when it borrows mainnet's address
     /// encoding, so it must not inherit the production grid along with that identity.
     #[test]
@@ -7257,6 +7286,7 @@ mod tests {
                 nu6_2: height,
                 nu6_3: height,
                 nu7: height,
+                nu8: None,
             },
         };
         assert_eq!(
@@ -8671,7 +8701,7 @@ mod tests {
         let fixture = SubmissionFixture::mainnet(3_543_000);
 
         let never_expires = empty_v6_transaction(BranchId::Nu7, 0);
-        assert_eq!(fixture.check(&never_expires, 3_700_000), 0);
+        assert_eq!(fixture.check(&never_expires, 3_600_000), 0);
 
         // Wrong on both counts: built for the old branch, and expired by the next block.
         let both = empty_v6_transaction(BranchId::Nu6_3, 3_543_000);
@@ -8760,6 +8790,21 @@ mod tests {
             "the error must not leak the database path: {error}"
         );
         assert!(!path.exists(), "the check must not create the database");
+    }
+
+    /// Decrypt-and-store reads a transaction under the branch of the block after the one it was
+    /// mined in, so a transaction built for NU8 has to parse from the first NU8 block on.
+    #[test]
+    fn a_v6_transaction_on_the_nu8_branch_parses() {
+        use zcash_protocol::consensus::MAIN_NETWORK;
+
+        let raw = empty_v6_transaction(BranchId::Nu8, 3_685_100);
+        let next = BlockHeight::from_u32(3_685_101);
+
+        let tx = Transaction::read(&raw[..], BranchId::for_height(&MAIN_NETWORK, next))
+            .expect("a transaction on the NU8 branch parses");
+
+        assert_eq!(tx.consensus_branch_id(), BranchId::Nu8);
     }
 }
 
@@ -11313,6 +11358,7 @@ mod slipstream_anchor_retention_tests {
             nu6_2: None,
             nu6_3: None,
             nu7: None,
+            nu8: None,
         };
         assert_eq!(slipstream_anchor_retention_floor(&no_nu63), None);
     }

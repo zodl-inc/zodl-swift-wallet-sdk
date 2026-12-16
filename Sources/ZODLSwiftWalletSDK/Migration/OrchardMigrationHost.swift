@@ -34,14 +34,14 @@ actor OrchardMigrationHost {
     private let spacing: TargetBlockSpacing
 
     /// Builds a per-account ``OrchardMigration`` bound to the given account, wired to the given shared
-    /// broadcaster and to the host's one NU7 gate bypass holder.
+    /// broadcaster and to the host's one network-upgrade gate bypass holder.
     typealias ActorFactory = (AccountUUID, any MigrationBroadcasting, MigrationUpgradeGateBypass) -> OrchardMigration
 
     /// Injected so tests can substitute mock-welded actors; production builds each from the
     /// initializer's config via ``OrchardMigration/init(config:sharedBroadcaster:)``.
     private let actorFactory: ActorFactory
 
-    /// The host's NU7 network-upgrade gate bypass, handed to every migration it builds. One holder
+    /// The host's network-upgrade gate bypass, handed to every migration it builds. One holder
     /// for the host's lifetime, so a switch made through ``setUpgradeGateBypass(_:)`` reaches the
     /// migrations that already exist and those built later. Off until a host turns it on.
     private let upgradeGateBypass = MigrationUpgradeGateBypass()
@@ -202,7 +202,7 @@ actor OrchardMigrationHost {
         return migration
     }
 
-    /// Turns the NU7 network-upgrade gate's bypass on or off for every migration this host builds
+    /// Turns the network-upgrade gate's bypass on or off for every migration this host builds
     /// or has built, from their next gated call on. For internal builds only; a production build
     /// never turns it on. See ``MigrationUpgradeGateBypass``.
     func setUpgradeGateBypass(_ isBypassed: Bool) {
@@ -210,7 +210,7 @@ actor OrchardMigrationHost {
     }
 
     /// What the migration may start at the wallet's next height. WALLET-scoped, like the
-    /// chain-tip estimation pair: the NU7 network-upgrade gate depends on the chain alone, so the
+    /// chain-tip estimation pair: the network-upgrade gate depends on the chain alone, so the
     /// read takes no account and is served by the host's own welding (`Initializer.rustBackend`)
     /// rather than by a per-account actor.
     ///

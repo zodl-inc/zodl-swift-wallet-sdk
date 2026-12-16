@@ -1,62 +1,115 @@
 //! The network-upgrade gate for the pool migration: what the migration may do in the run-up to a
-//! network upgrade that changes the consensus branch (NU7), and which transactions may still be
-//! submitted once the chain is there.
+//! network upgrade that changes the consensus branch (NU7, NU8 and any later upgrade the network
+//! gives an activation height), and which transactions may still be submitted once the chain is
+//! there.
 //!
 //! A transaction commits to the consensus branch it was built for, and a block accepts only
 //! transactions of the branch its own height is under. The migration builds and signs a whole run
-//! ahead of time and sends it over many blocks, so a run that straddles the NU7 activation would
+//! ahead of time and sends it over many blocks, so a run that straddles a gated activation would
 //! be left holding signed transactions that no block can include, and the notes they spend would
-//! stay reserved for them. The gate keeps a run on one side of the activation:
+//! stay reserved for them. The gate keeps a run between two activations:
 //!
-//! - [`gate_phase`] says whether new scheduled work may start at the next height. Before NU7,
-//!   the scheduled lane is paused ([`GatePhase::PausedUntil`]); the immediate lane stays open,
-//!   and valid committed work may still be proved and submitted. From the activation on, on a
-//!   network with no NU7 height, and for an internal host using the bypass, the gate is
-//!   [`GatePhase::Open`].
+//! - [`gate_phase`] says whether new scheduled work may start at the next height. Below the last
+//!   gated activation, the scheduled lane is paused until the next one
+//!   ([`GatePhase::PausedUntil`]); the immediate lane stays open, and valid committed work may
+//!   still be proved and submitted. From the last gated activation on, on a network with no gated
+//!   upgrade, and for an internal host using the bypass, the gate is [`GatePhase::Open`].
 //! - [`check_submittable`] is the check every submission passes, migration or not, whatever the
 //!   phase: the transaction must be built for the branch the next block is under, and it must not
 //!   have expired by then.
-//! - [`upgrade_verdict`] decides, once the chain has reached the activation, whether a run that
+//! - [`upgrade_verdict`] decides, once the chain has reached a gated activation, whether a run that
 //!   was under way when the branch changed is over, because a transaction of it that is not mined
 //!   was built for the old branch and so never can be.
+//!
+//! The gated upgrades are the entries of [`UPGRADES_IN_ORDER`] from NU7 on that the network gives
+//! an activation height. The `Parameters` contract keeps those heights from decreasing along that
+//! list, so they need no sorting.
 //!
 //! Everything here is a pure function of the network parameters and the heights it is given. The
 //! callers decide which height to ask about, and nothing here reads a wallet or a server.
 
 use pczt::Pczt;
 use zcash_pool_migration::engine::MigrationTxState;
-use zcash_protocol::consensus::{BlockHeight, BranchId, NetworkUpgrade, Parameters};
+use zcash_protocol::consensus::{
+    BlockHeight, BranchId, NetworkUpgrade, Parameters, UPGRADES_IN_ORDER,
+};
 
 /// What the migration may do at a given next height, as [`gate_phase`] decides it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum GatePhase {
-    /// No gate applies: the network has no NU7 height, NU7 is active at the next height, or the
-    /// host opted out.
+    /// No gate applies: the network has no gated upgrade, every gated upgrade is active at the
+    /// next height, or the host opted out.
     Open,
-    /// The next height is below activation: new scheduled work is paused until the upgrade,
-    /// while the immediate lane and valid committed work remain available.
+    /// The next height is below a gated activation: new scheduled work is paused until that
+    /// upgrade, while the immediate lane and valid committed work remain available.
     PausedUntil { activation: BlockHeight },
 }
 
-/// The height at which the network activates NU7, or `None` when it never does.
-pub(crate) fn nu7_activation<P: Parameters>(params: &P) -> Option<BlockHeight> {
-    params.activation_height(NetworkUpgrade::Nu7)
+/// The activation heights of the gated upgrades the network has, lowest first.
+fn gated_activations<P: Parameters>(params: &P) -> impl Iterator<Item = BlockHeight> + '_ {
+    let first = UPGRADES_IN_ORDER
+        .iter()
+        .position(|upgrade| *upgrade == NetworkUpgrade::Nu7)
+        .unwrap_or(UPGRADES_IN_ORDER.len());
+    UPGRADES_IN_ORDER[first..]
+        .iter()
+        .filter_map(|upgrade| params.activation_height(*upgrade))
+}
+
+/// The lowest gated activation height, or `None` when the network has no gated upgrade.
+pub(crate) fn first_gated_activation<P: Parameters>(params: &P) -> Option<BlockHeight> {
+    gated_activations(params).next()
+}
+
+/// The lowest gated activation height strictly above `height`.
+pub(crate) fn next_gated_activation<P: Parameters>(
+    params: &P,
+    height: BlockHeight,
+) -> Option<BlockHeight> {
+    gated_activations(params).find(|activation| *activation > height)
+}
+
+/// The highest gated activation height at or below `height`.
+pub(crate) fn last_gated_activation<P: Parameters>(
+    params: &P,
+    height: BlockHeight,
+) -> Option<BlockHeight> {
+    gated_activations(params)
+        .filter(|activation| *activation <= height)
+        .last()
+}
+
+/// The gated activation height to report as the network's, given the wallet's next height when
+/// the gate had to read it: the upcoming one, else the last one. With no next height (the gate was
+/// not judged, so no tip was read) it is the first gated activation. `None` when the network has
+/// no gated upgrade.
+pub(crate) fn availability_activation<P: Parameters>(
+    params: &P,
+    next_height: Option<BlockHeight>,
+) -> Option<BlockHeight> {
+    match next_height {
+        None => first_gated_activation(params),
+        Some(height) => {
+            next_gated_activation(params, height).or_else(|| last_gated_activation(params, height))
+        }
+    }
 }
 
 /// The phase of the gate at `next_height`, the height of the next block to be mined: the wallet's
-/// chain tip plus one. With `bypass` the gate is [`GatePhase::Open`] at every height.
+/// chain tip plus one. It is [`GatePhase::PausedUntil`] the lowest gated activation above
+/// `next_height`, and [`GatePhase::Open`] when there is none. With `bypass` the gate is
+/// [`GatePhase::Open`] at every height.
 pub(crate) fn gate_phase<P: Parameters>(
     params: &P,
     next_height: BlockHeight,
     bypass: bool,
 ) -> GatePhase {
-    let Some(activation) = nu7_activation(params) else {
+    if bypass {
         return GatePhase::Open;
-    };
-    if bypass || next_height >= activation {
-        GatePhase::Open
-    } else {
-        GatePhase::PausedUntil { activation }
+    }
+    match next_gated_activation(params, next_height) {
+        Some(activation) => GatePhase::PausedUntil { activation },
+        None => GatePhase::Open,
     }
 }
 
@@ -112,18 +165,19 @@ pub(crate) fn pczt_consensus_branch_id(pczt: &[u8]) -> Option<u32> {
         .map(|parsed| *parsed.global().consensus_branch_id())
 }
 
-/// Whether a migration run that was under way when NU7 activated is over, as [`upgrade_verdict`]
-/// decides it.
+/// Whether a migration run that was under way when a gated upgrade activated is over, as
+/// [`upgrade_verdict`] decides it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum UpgradeVerdict {
-    /// No transaction of the run is stranded by the upgrade.
+    /// No transaction of the run is stranded by an upgrade.
     Clear,
     /// The run is over: a transaction that is not mined was built for the old branch, so it never
-    /// can be.
-    Interrupted,
+    /// can be. `activation` is the height of the upgrade that stranded it, the last gated
+    /// activation at or below the next height.
+    Interrupted { activation: BlockHeight },
     /// Every transaction that was built for the old branch and is not mined may already have been
-    /// sent, so the wallet has to scan up to the block before the activation before it can tell
-    /// whether the run is over.
+    /// sent, so the wallet has to scan up to the block before the stranding upgrade's activation
+    /// before it can tell whether the run is over.
     AwaitScan,
 }
 
@@ -131,10 +185,12 @@ pub(crate) enum UpgradeVerdict {
 /// be mined is at `next_height` and the wallet has scanned every block up to `fully_scanned`. Each
 /// row is a transaction's lifecycle state and the bytes of its PCZT.
 ///
-/// The answer is [`UpgradeVerdict::Clear`] on a network with no NU7 height and before the
-/// activation. From the activation on, a row is stale when it is unmined, its PCZT parses, and the
-/// branch it is built for is not the one the next block is under. A row whose PCZT does not parse
-/// has no readable branch, so it is skipped. No stale row leaves the run
+/// The judging upgrade is the last gated activation at or below `next_height`. The answer is
+/// [`UpgradeVerdict::Clear`] on a network with no gated upgrade and before the first activation. A
+/// row that slept through two upgrades is judged against the later one, which is the cautious wait.
+/// From that activation on, a row is stale when it is unmined, its PCZT parses, and the branch it
+/// is built for is not the one the next block is under. A row whose PCZT does not parse has no
+/// readable branch, so it is skipped. No stale row leaves the run
 /// [`Clear`](UpgradeVerdict::Clear), and a stale row that was never sent (`AwaitingSignature` or
 /// `Signed`) ends it at once. A stale `Proved` or `Broadcast` row may already have been sent, and
 /// mined before the activation without the wallet's scan having seen the block yet, so it ends the
@@ -146,12 +202,9 @@ pub(crate) fn upgrade_verdict<'a, P: Parameters>(
     next_height: BlockHeight,
     fully_scanned: Option<BlockHeight>,
 ) -> UpgradeVerdict {
-    let Some(activation) = nu7_activation(params) else {
+    let Some(activation) = last_gated_activation(params, next_height) else {
         return UpgradeVerdict::Clear;
     };
-    if next_height < activation {
-        return UpgradeVerdict::Clear;
-    }
     let next_branch = u32::from(BranchId::for_height(params, next_height));
     let mut awaiting_scan = false;
     for (state, pczt) in rows {
@@ -168,14 +221,14 @@ pub(crate) fn upgrade_verdict<'a, P: Parameters>(
             continue;
         }
         if !may_have_been_sent {
-            return UpgradeVerdict::Interrupted;
+            return UpgradeVerdict::Interrupted { activation };
         }
         awaiting_scan = true;
     }
     if !awaiting_scan {
         UpgradeVerdict::Clear
     } else if fully_scanned.is_some_and(|scanned| scanned >= activation - 1) {
-        UpgradeVerdict::Interrupted
+        UpgradeVerdict::Interrupted { activation }
     } else {
         UpgradeVerdict::AwaitScan
     }
@@ -190,7 +243,9 @@ mod tests {
     use zcash_protocol::local_consensus::LocalNetwork;
 
     const MAINNET_NU7: u32 = 3_543_405;
+    const MAINNET_NU8: u32 = 3_685_000;
     const TESTNET_NU7: u32 = 4_465_026;
+    const TESTNET_NU8: u32 = 4_726_000;
 
     fn h(height: u32) -> BlockHeight {
         BlockHeight::from_u32(height)
@@ -199,6 +254,11 @@ mod tests {
     /// Every upgrade before NU7 at height 1, and NU7 where given. `None` is a network on which NU7
     /// never activates.
     fn custom(nu7: Option<u32>) -> LocalNetwork {
+        custom_with(nu7, None)
+    }
+
+    /// As [`custom`], with NU8 where given.
+    fn custom_with(nu7: Option<u32>, nu8: Option<u32>) -> LocalNetwork {
         let one = Some(h(1));
         LocalNetwork {
             overwinter: one,
@@ -212,6 +272,7 @@ mod tests {
             nu6_2: one,
             nu6_3: one,
             nu7: nu7.map(h),
+            nu8: nu8.map(h),
         }
     }
 
@@ -268,9 +329,20 @@ mod tests {
         }
     }
 
+    /// Mainnet activates NU8 at 3,685,000, so from NU7 on new scheduled work stays paused until
+    /// NU8, as it is before NU7, and the gate opens only at NU8.
     #[test]
-    fn gate_phase_opens_at_activation() {
-        for next in [3_543_405, 3_600_000] {
+    fn gate_phase_pauses_mainnet_scheduled_work_from_nu7_until_nu8() {
+        for next in [MAINNET_NU7, 3_600_000, MAINNET_NU8 - 1] {
+            assert_eq!(
+                gate_phase(&MAIN_NETWORK, h(next), false),
+                GatePhase::PausedUntil {
+                    activation: h(MAINNET_NU8)
+                },
+                "next height {next}"
+            );
+        }
+        for next in [MAINNET_NU8, 3_700_000] {
             assert_eq!(
                 gate_phase(&MAIN_NETWORK, h(next), false),
                 GatePhase::Open,
@@ -295,7 +367,9 @@ mod tests {
     fn gate_phase_pauses_scheduled_work_until_testnet_activation() {
         assert_eq!(
             gate_phase(&TEST_NETWORK, h(TESTNET_NU7), false),
-            GatePhase::Open
+            GatePhase::PausedUntil {
+                activation: h(TESTNET_NU8)
+            }
         );
         assert_eq!(
             gate_phase(&TEST_NETWORK, h(4_000_000), false),
@@ -354,6 +428,200 @@ mod tests {
         assert_eq!(
             gate_phase(&network, h(1), false),
             GatePhase::PausedUntil { activation: h(49) }
+        );
+    }
+
+    // ----- gated upgrades -----
+
+    #[test]
+    fn gated_activations_follow_the_upgrade_order_from_nu7() {
+        assert_eq!(first_gated_activation(&MAIN_NETWORK), Some(h(MAINNET_NU7)));
+        assert_eq!(first_gated_activation(&TEST_NETWORK), Some(h(TESTNET_NU7)));
+        assert_eq!(first_gated_activation(&custom(None)), None);
+        for (height, next, last) in [
+            (4_465_025, Some(TESTNET_NU7), None),
+            (4_465_026, Some(TESTNET_NU8), Some(TESTNET_NU7)),
+            (4_725_999, Some(TESTNET_NU8), Some(TESTNET_NU7)),
+            (4_726_000, None, Some(TESTNET_NU8)),
+            (5_000_000, None, Some(TESTNET_NU8)),
+        ] {
+            assert_eq!(
+                next_gated_activation(&TEST_NETWORK, h(height)),
+                next.map(h),
+                "next above {height}"
+            );
+            assert_eq!(
+                last_gated_activation(&TEST_NETWORK, h(height)),
+                last.map(h),
+                "last at or below {height}"
+            );
+        }
+        // Mainnet's NU8 at 3,685,000 is its next gated activation from NU7 on.
+        assert_eq!(
+            next_gated_activation(&MAIN_NETWORK, h(3_600_000)),
+            Some(h(MAINNET_NU8))
+        );
+        assert_eq!(
+            last_gated_activation(&MAIN_NETWORK, h(3_600_000)),
+            Some(h(MAINNET_NU7))
+        );
+        assert_eq!(next_gated_activation(&MAIN_NETWORK, h(MAINNET_NU8)), None);
+        assert_eq!(
+            last_gated_activation(&MAIN_NETWORK, h(MAINNET_NU8)),
+            Some(h(MAINNET_NU8))
+        );
+    }
+
+    #[test]
+    fn gate_phase_pauses_until_testnet_nu8_between_nu7_and_nu8() {
+        assert_eq!(
+            gate_phase(&TEST_NETWORK, h(4_465_025), false),
+            GatePhase::PausedUntil {
+                activation: h(TESTNET_NU7)
+            }
+        );
+        for next in [4_465_026, 4_600_000, 4_725_999] {
+            assert_eq!(
+                gate_phase(&TEST_NETWORK, h(next), false),
+                GatePhase::PausedUntil {
+                    activation: h(TESTNET_NU8)
+                },
+                "next height {next}"
+            );
+            assert_eq!(
+                gate_phase(&TEST_NETWORK, h(next), true),
+                GatePhase::Open,
+                "bypass at {next}"
+            );
+        }
+        for next in [4_726_000, 4_800_000] {
+            assert_eq!(
+                gate_phase(&TEST_NETWORK, h(next), false),
+                GatePhase::Open,
+                "next height {next}"
+            );
+        }
+    }
+
+    #[test]
+    fn gate_phase_with_nu7_and_nu8_at_one_height_pauses_until_it() {
+        let shared = custom_with(Some(1_000), Some(1_000));
+        assert_eq!(
+            gate_phase(&shared, h(999), false),
+            GatePhase::PausedUntil {
+                activation: h(1_000)
+            }
+        );
+        assert_eq!(gate_phase(&shared, h(1_000), false), GatePhase::Open);
+    }
+
+    #[test]
+    fn availability_activation_names_the_upcoming_gated_upgrade_else_the_last() {
+        assert_eq!(
+            availability_activation(&TEST_NETWORK, None),
+            Some(h(TESTNET_NU7))
+        );
+        assert_eq!(
+            availability_activation(&TEST_NETWORK, Some(h(4_000_000))),
+            Some(h(TESTNET_NU7))
+        );
+        assert_eq!(
+            availability_activation(&TEST_NETWORK, Some(h(4_465_026))),
+            Some(h(TESTNET_NU8))
+        );
+        assert_eq!(
+            availability_activation(&TEST_NETWORK, Some(h(4_726_000))),
+            Some(h(TESTNET_NU8))
+        );
+        // Between mainnet's NU7 and NU8, the upcoming gated upgrade is NU8.
+        assert_eq!(
+            availability_activation(&MAIN_NETWORK, Some(h(3_600_000))),
+            Some(h(MAINNET_NU8))
+        );
+        assert_eq!(
+            availability_activation(&MAIN_NETWORK, Some(h(MAINNET_NU8))),
+            Some(h(MAINNET_NU8))
+        );
+        assert_eq!(
+            availability_activation(&MAIN_NETWORK, None),
+            Some(h(MAINNET_NU7))
+        );
+        assert_eq!(availability_activation(&custom(None), Some(h(10))), None);
+    }
+
+    /// The verdict on testnet for `rows` at the next height `next`, with the wallet fully scanned
+    /// up to `scanned`.
+    fn testnet_verdict(
+        rows: &[(MigrationTxState, &[u8])],
+        next: u32,
+        scanned: Option<u32>,
+    ) -> UpgradeVerdict {
+        upgrade_verdict(&TEST_NETWORK, rows.iter().copied(), h(next), scanned.map(h))
+    }
+
+    #[test]
+    fn upgrade_verdict_judges_testnet_rows_against_nu8() {
+        let nu7 = pczt_for(BranchId::Nu7);
+        let nu8 = pczt_for(BranchId::Nu8);
+        // Built for NU7: current between NU7 and NU8, stranded from NU8.
+        assert_eq!(
+            testnet_verdict(&[(MigrationTxState::Signed, &nu7)], 4_725_999, None),
+            UpgradeVerdict::Clear
+        );
+        assert_eq!(
+            testnet_verdict(&[(MigrationTxState::Signed, &nu7)], 4_726_000, None),
+            UpgradeVerdict::Interrupted {
+                activation: h(TESTNET_NU8)
+            }
+        );
+        // Possibly sent: waits for the scan to reach the block before NU8, not before NU7.
+        assert_eq!(
+            testnet_verdict(&[(broadcast(), &nu7)], 4_726_000, Some(4_725_998)),
+            UpgradeVerdict::AwaitScan
+        );
+        assert_eq!(
+            testnet_verdict(&[(broadcast(), &nu7)], 4_726_000, None),
+            UpgradeVerdict::AwaitScan
+        );
+        assert_eq!(
+            testnet_verdict(&[(broadcast(), &nu7)], 4_726_000, Some(4_725_999)),
+            UpgradeVerdict::Interrupted {
+                activation: h(TESTNET_NU8)
+            }
+        );
+        // Built for NU8 from NU8 on: current.
+        assert_eq!(
+            testnet_verdict(&[(MigrationTxState::Signed, &nu8)], 4_726_000, None),
+            UpgradeVerdict::Clear
+        );
+        // Between NU7 and NU8, an NU6.3 row is judged against NU7, as on mainnet.
+        let nu6_3 = pczt_for(BranchId::Nu6_3);
+        assert_eq!(
+            testnet_verdict(&[(MigrationTxState::Signed, &nu6_3)], 4_500_000, None),
+            UpgradeVerdict::Interrupted {
+                activation: h(TESTNET_NU7)
+            }
+        );
+    }
+
+    #[test]
+    fn upgrade_verdict_judges_a_row_that_slept_through_both_upgrades_against_nu8() {
+        let nu6_3 = pczt_for(BranchId::Nu6_3);
+        let at = |state, scanned: Option<u32>| {
+            testnet_verdict(&[(state, nu6_3.as_slice())], 4_800_000, scanned)
+        };
+        assert_eq!(
+            at(MigrationTxState::Signed, None),
+            UpgradeVerdict::Interrupted {
+                activation: h(TESTNET_NU8)
+            }
+        );
+        assert_eq!(at(broadcast(), Some(4_725_998)), UpgradeVerdict::AwaitScan);
+        assert_eq!(
+            at(broadcast(), Some(4_725_999)),
+            UpgradeVerdict::Interrupted {
+                activation: h(TESTNET_NU8)
+            }
         );
     }
 
@@ -432,10 +700,12 @@ mod tests {
         );
     }
 
+    /// The block at 9,000,000 is under NU8, which mainnet activates at 3,685,000, so the
+    /// transaction is built for NU8 there.
     #[test]
     fn check_submittable_treats_expiry_zero_as_none() {
         assert_eq!(
-            check_submittable(&MAIN_NETWORK, encoded(BranchId::Nu7), h(0), h(9_000_000)),
+            check_submittable(&MAIN_NETWORK, encoded(BranchId::Nu8), h(0), h(9_000_000)),
             Ok(())
         );
     }
@@ -508,7 +778,9 @@ mod tests {
         ] {
             assert_eq!(
                 mainnet_verdict(&[(state, old.as_slice())], 3_543_405, None),
-                UpgradeVerdict::Interrupted,
+                UpgradeVerdict::Interrupted {
+                    activation: h(MAINNET_NU7)
+                },
                 "{state:?}"
             );
         }
@@ -518,11 +790,15 @@ mod tests {
         let sent = (broadcast(), old.as_slice());
         assert_eq!(
             mainnet_verdict(&[sent, unsent], 3_543_405, Some(3_000_000)),
-            UpgradeVerdict::Interrupted
+            UpgradeVerdict::Interrupted {
+                activation: h(MAINNET_NU7)
+            }
         );
         assert_eq!(
             mainnet_verdict(&[unsent, sent], 3_543_405, Some(3_000_000)),
-            UpgradeVerdict::Interrupted
+            UpgradeVerdict::Interrupted {
+                activation: h(MAINNET_NU7)
+            }
         );
     }
 
@@ -540,11 +816,15 @@ mod tests {
             );
             assert_eq!(
                 mainnet_verdict(&rows, 3_543_405, Some(3_543_404)),
-                UpgradeVerdict::Interrupted
+                UpgradeVerdict::Interrupted {
+                    activation: h(MAINNET_NU7)
+                }
             );
             assert_eq!(
                 mainnet_verdict(&rows, 3_543_405, Some(3_600_000)),
-                UpgradeVerdict::Interrupted
+                UpgradeVerdict::Interrupted {
+                    activation: h(MAINNET_NU7)
+                }
             );
             assert_eq!(
                 mainnet_verdict(&rows, 3_543_405, None),
@@ -583,7 +863,7 @@ mod tests {
         // The same row, on a network that does upgrade, is stranded.
         assert_eq!(
             upgrade_verdict(&custom(Some(1)), rows, h(3_543_405), None),
-            UpgradeVerdict::Interrupted
+            UpgradeVerdict::Interrupted { activation: h(1) }
         );
     }
 }
