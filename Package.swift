@@ -30,8 +30,8 @@ if useLocalFFI {
     targets.append(
         .binaryTarget(
             name: "libzcashlc",
-            url: "https://github.com/zodl-inc/zodl-swift-wallet-sdk/releases/download/8.2.1/libzcashlc.xcframework.zip",
-            checksum: "e1cb9407d2b7daaa805eec17900e78dae8e2954d4ad8441b44e7175417a360ca"
+            url: "https://github.com/zodl-inc/zodl-swift-wallet-sdk/releases/download/9.0.0/libzcashlc.xcframework.zip",
+            checksum: "2668c8174233488bb1703b2574c8cfc30c6165612901519dd1b0a4b5fa381eb8"
         )
     )
     sdkDependencies.append("libzcashlc")

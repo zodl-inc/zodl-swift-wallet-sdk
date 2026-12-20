@@ -3446,7 +3446,7 @@ dependencies = [
 
 [[package]]
 name = "libzcashlc"
-version = "8.2.1"
+version = "9.0.0"
 dependencies = [
  "aes-gcm 0.10.3",
  "anyhow",
@@ -9617,8 +9617,8 @@ dependencies = [
 
 [[package]]
 name = "zodl-slipstream"
-version = "0.8.0"
-source = "git+https://github.com/zodl-inc/slipstream-internal?rev=42ff47fe707fbb808d01f3e64f081a9b0f820b52#42ff47fe707fbb808d01f3e64f081a9b0f820b52"
+version = "0.9.0"
+source = "git+https://github.com/zodl-inc/slipstream?tag=zodl_slipstream-0.9.0#4ccb35ca8059f1924ac790ce44f0eba831de7ce3"
 dependencies = [
  "arti-client",
  "aws-lc-rs",
@@ -9676,7 +9676,7 @@ dependencies = [
 [[package]]
 name = "zodl-slipstream-gpuhash"
 version = "0.1.2"
-source = "git+https://github.com/zodl-inc/slipstream-internal?rev=42ff47fe707fbb808d01f3e64f081a9b0f820b52#42ff47fe707fbb808d01f3e64f081a9b0f820b52"
+source = "git+https://github.com/zodl-inc/slipstream?tag=zodl_slipstream-0.9.0#4ccb35ca8059f1924ac790ce44f0eba831de7ce3"
 dependencies = [
  "bytemuck",
  "ff 0.14.0",

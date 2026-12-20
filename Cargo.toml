@@ -1,6 +1,6 @@
 [package]
 name = "libzcashlc"
-version = "8.2.1"
+version = "9.0.0"
 authors = [
   "Jack Grigg <thestr4d@gmail.com>",
   "Lukas Korba <lukas@zodl.com>",
@@ -160,11 +160,12 @@ incrementalmerkletree = { version = "0.9", default-features = false }
 
 # Slipstream engine — the alternative sync engine the SlipstreamSynchronizer
 # drives, published to crates.io as `zodl-slipstream` from zodl-inc/slipstream.
-# The post-quantum engine is pinned in `[patch.crates-io]` below (zodl-ohttp-client 2.7.0, the release this
-# package uses); since 0.7.0 it reports a
+# 0.9.0 is the first release with the post-quantum engine (zodl-ohttp-client 2.7.0, the release
+# this package uses) and the first built against the librustzcash releases below; it comes from
+# its release tag through `[patch.crates-io]` below. Since 0.7.0 it reports a
 # catch-up's own progress (MOB-2651), and since 0.6.0 it sends the fixed OHTTP User-Agent that
 # every Zodl client sends.
-slipstream-core = { version = "0.8", package = "zodl-slipstream" }
+slipstream-core = { version = "0.9", package = "zodl-slipstream" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 base64 = "0.22"
 hex = "0.4"
@@ -292,24 +293,28 @@ strip = false
 #zcash_transparent = { git = "https://github.com/zcash/librustzcash", rev = "13ce6c4ef57a6c7e8837d797d85112ae16ac7455" }
 #zip321 = { git = "https://github.com/zcash/librustzcash", rev = "13ce6c4ef57a6c7e8837d797d85112ae16ac7455" }
 
-# Slipstream, the Ledger engine and the coinholder voting stack name the librustzcash types in
-# their APIs, so they have to be built against the same librustzcash crates as this package. No
-# crates.io release of any of them builds on this librustzcash generation: zodl-slipstream 0.8.0
-# and pczt_ledger 0.1.0-pre.0 take the previous one, with orchard 0.16, and so do the `lrz`
-# backends of zcash_voting 5.3.0, voting-circuits 0.14.0, voting-crypto-deps 0.4.0 and
-# zakura-wallet-lib 0.1.0-rc9.6. Each revision below builds against the librustzcash releases this
-# package uses, with no version change, and every crate a repository provides is pinned to the
-# same revision, so the lockfile holds one copy of each. Remove a patch once a release of that
-# crate builds against these librustzcash releases.
+# Slipstream 0.9.0 is not on crates.io yet, so it comes from its signed release tag in the public
+# repository, and zodl-slipstream-gpuhash, a path dependency in that repository, comes from the
+# same tag with the same 0.1.2 code as on crates.io. The release builds against the librustzcash
+# releases this package uses and carries the post-quantum engine: the TLS provider with
+# X25519MLKEM768 (`tls::install_default_crypto_provider`), the version 2 envelope installation this
+# package hands its verifiers to (`envelope_v2::install_verifier`), the engine's sender-context
+# pool and the typed `SlipstreamError::OhttpState`. It takes zodl-ohttp-client =2.7.0 from
+# crates.io with the same two features as this package, so the graph keeps one copy of that crate.
+# Remove this patch once zodl-slipstream 0.9.0 or a later 0.9 release is on crates.io.
+zodl-slipstream = { git = "https://github.com/zodl-inc/slipstream", tag = "zodl_slipstream-0.9.0" }
+
+# The Ledger engine and the coinholder voting stack name the librustzcash types in their APIs, so
+# they have to be built against the same librustzcash crates as this package. No crates.io release
+# of any of them builds on this librustzcash generation: pczt_ledger 0.1.0-pre.0 takes the
+# previous one, with orchard 0.16, and so do the `lrz` backends of zcash_voting 5.3.0,
+# voting-circuits 0.14.0, voting-crypto-deps 0.4.0 and zakura-wallet-lib 0.1.0-rc9.6. Each revision
+# below builds against the librustzcash releases this package uses, with no version change, and
+# every crate a repository provides is pinned to the same revision, so the lockfile holds one copy
+# of each. Remove a patch once a release of that crate builds against these librustzcash releases.
 #
 # The pczt-ledger revision also supports Zcash app 3.12.0 and refuses a zero-valued output the app
-# does not show. The Slipstream revision also carries the post-quantum engine, which no
-# zodl-slipstream release has yet: the TLS provider with X25519MLKEM768
-# (`tls::install_default_crypto_provider`), the version 2 envelope installation this package hands
-# its verifiers to (`envelope_v2::install_verifier`), the engine's sender-context pool and the
-# typed `SlipstreamError::OhttpState`. It takes zodl-ohttp-client =2.7.0 from crates.io with the
-# same two features as this package, so the graph keeps one copy of that crate.
-zodl-slipstream = { git = "https://github.com/zodl-inc/slipstream-internal", rev = "42ff47fe707fbb808d01f3e64f081a9b0f820b52" }
+# does not show.
 pczt_ledger = { git = "https://github.com/zodl-inc/pczt-ledger", rev = "731bb9707674301e6d595edb209e472091f89870" }
 zcash_voting = { git = "https://github.com/zodl-inc/zcash_voting", rev = "ada9a5d3e978742c83ecb5dd679e8e368b6c6f97" }
 voting-circuits = { git = "https://github.com/zodl-inc/voting-circuits", rev = "c423a032c57b474617fa678a6f1e60cea901b7df" }

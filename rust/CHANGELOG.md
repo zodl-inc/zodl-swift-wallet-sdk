@@ -1044,9 +1044,9 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (error) from the fifth failure is unchanged. The struct layout and every function signature are
   unchanged.
 
-- The Slipstream engine is `zodl-slipstream` 0.8.0, on `zodl-ohttp-client` 2.6.0
-  (was 0.7.0, on 2.1.0; see its changelog, section "0.8.0"). Its own OHTTP requests are spread over
-  the relays of a relay list, by the signed relay weights where `zcashlc_ohttp_configure_v2`
+- The Slipstream engine is `zodl-slipstream` 0.9.0, on `zodl-ohttp-client` 2.7.0
+  (was 0.7.0, on 2.1.0; see its changelog, sections "0.8.0" and "0.9.0"). Its own OHTTP requests
+  are spread over the relays of a relay list, by the signed relay weights where `zcashlc_ohttp_configure_v2`
   installed a relay weights key (0.7.0 posted every request through the first relay), an outer
   `400` or `422` fails the request instead of sending it a second time, and a relay refusal in an
   error message shows the size of its body, never its text.
