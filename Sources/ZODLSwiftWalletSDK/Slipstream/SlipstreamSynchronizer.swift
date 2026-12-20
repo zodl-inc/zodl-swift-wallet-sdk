@@ -751,17 +751,26 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
         // than 100 blocks drops to its own low reading at the pass's first scheduling round.
         // A wallet opened mid-catch-up reads 0 here; one resumed on the same handle reads its
         // catch-up's earlier position. Balances, and the mask flag describing them, carry
-        // over from prepare()'s emission — read from `latestState` rather than `currentlySpendableMasked`,
+        // over from the last state — read from `latestState` rather than `currentlySpendableMasked`,
         // which the reentrant actor may have already moved past this snapshot's balances (e.g. a
         // concurrent `getAccountsBalances()` call between the `await` above and here).
+        // The carried balances may predate the engine's own mask, though: a start after a stop
+        // longer than the freshness window, or a reopen on a new server, begins the pass without a
+        // confirmed tip, and every live balance read is masked from then on. Those balances are
+        // masked here, with the flag, so this state never disagrees with a read the client makes
+        // beside it. Balances that are already masked carry over as they are; masking them again
+        // would lose the transparent amount the first mask moved into `awaitingResolution`.
         let snap = await engine.snapshot()
         if let request { try torTransition.check(request) }
         isRunning = true
         startPolling()
         currentlyRecovering = snap?.isRecovering == 1
+        let masksCarriedBalances = Self.spendableMasked(by: snap) && !latestState.isSpendableMasked
         stateSubject.send(SynchronizerState(
             syncSessionID: UUID(),
-            accountsBalances: latestState.accountsBalances,
+            accountsBalances: masksCarriedBalances
+                ? latestState.accountsBalances.mapValues { $0.withSpendableMasked() }
+                : latestState.accountsBalances,
             localAccountsBalances: latestState.localAccountsBalances,
             internalSyncStatus: .syncing(
                 Float(snap?.progressPermille ?? 0) / 1000,
@@ -774,7 +783,7 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
             // whole chain as unsynced for the moment before the first in-pass state.
             fullyScannedHeight: latestState.fullyScannedHeight,
             isRecovering: currentlyRecovering,
-            isSpendableMasked: latestState.isSpendableMasked
+            isSpendableMasked: latestState.isSpendableMasked || masksCarriedBalances
         ))
     }
 

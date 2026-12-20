@@ -6,6 +6,14 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 # Unreleased
 
+## Fixed
+
+- The state a sync pass starts with, after a stop longer than the chain-tip freshness window or after a server
+  switch, now reports `SynchronizerState.isSpendableMasked == true`, with spendable balances masked, while the chain
+  tip is not yet confirmed. It previously still reported the earlier unmasked balances with
+  `isSpendableMasked == false`, although `getAccountsBalances()` already returned masked balances at that moment. No
+  call-site change is needed.
+
 # 9.0.0 - 2026-12-18
 
 ## Added
