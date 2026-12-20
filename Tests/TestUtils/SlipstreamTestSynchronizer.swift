@@ -4,6 +4,7 @@
 //
 
 import Foundation
+import os
 import XCTest
 @testable import ZODLSwiftWalletSDK
 
@@ -163,25 +164,24 @@ final class RecordedSyncStatuses: @unchecked Sendable {
 /// `firstSyncing` is the first `.syncing` state recorded, which after a restart is the state the new
 /// pass starts with.
 ///
-/// `NSLock` dates from the package's iOS 13 / macOS 12 floor, below `OSAllocatedUnfairLock`'s
-/// iOS 16 / macOS 13.
+/// `SynchronizerState` is not `Sendable`, so the lock holds the states unchecked; every access goes
+/// through it, which is what makes the recorder safe to fill from a Combine sink on another thread.
 final class RecordedStates: @unchecked Sendable {
-    private let lock = NSLock()
-    private var states: [SynchronizerState] = []
+    private let states = OSAllocatedUnfairLock(uncheckedState: [SynchronizerState]())
 
     var firstSyncing: SynchronizerState? {
-        lock.lock()
-        defer { lock.unlock() }
-        return states.first { state in
-            if case .syncing = state.internalSyncStatus { return true }
-            return false
+        states.withLockUnchecked { recorded in
+            recorded.first { state in
+                if case .syncing = state.internalSyncStatus { return true }
+                return false
+            }
         }
     }
 
     func append(_ state: SynchronizerState) {
-        lock.lock()
-        states.append(state)
-        lock.unlock()
+        states.withLockUnchecked { recorded in
+            recorded.append(state)
+        }
     }
 }
 

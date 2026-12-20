@@ -754,11 +754,15 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
         // over from the last state — read from `latestState` rather than `currentlySpendableMasked`,
         // which the reentrant actor may have already moved past this snapshot's balances (e.g. a
         // concurrent `getAccountsBalances()` call between the `await` above and here).
-        // The carried balances may predate the engine's own mask, though: a start after a stop
-        // longer than the freshness window, or a reopen on a new server, begins the pass without a
-        // confirmed tip, and every live balance read is masked from then on. Those balances are
-        // masked here, with the flag, so this state never disagrees with a read the client makes
-        // beside it. Balances that are already masked carry over as they are; masking them again
+        // The carried balances may predate the engine's own mask, though: a pass that starts
+        // without a confirmed tip (after a stop longer than the freshness window, a reopen on a new
+        // server or after a stall, or a wallet's first start) masks every live balance read from
+        // then on. Those balances are masked here, with the flag, so this state never reports
+        // unmasked balances while a read against the same engine would mask them. An empty carried
+        // set raises the flag too, on purpose, unlike `prepare`'s no-summary state: the engine is
+        // known to be masked here, and a client must not pair "not masked" with a masked read.
+        // Balances that are already masked carry over as they are, even when the engine is fresh
+        // again, until the next tick lifts the mask with a fresh read; masking them a second time
         // would lose the transparent amount the first mask moved into `awaitingResolution`.
         let snap = await engine.snapshot()
         if let request { try torTransition.check(request) }
@@ -1701,9 +1705,10 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
 
     /// Whether the [#1591] stale-tip mask applies to balances read against this engine snapshot:
     /// the engine has not confirmed its chain tip this run and is not recovering. A missing
-    /// snapshot counts as masked, because nothing proves the tip is fresh. Every place that decides
-    /// whether published balances are masked asks this one rule, so a state built from carried
-    /// balances and one built from a fresh read can never disagree about the same engine.
+    /// snapshot counts as masked, because nothing proves the tip is fresh. Both places that decide
+    /// whether published balances are masked, a fresh read and the start of a pass, ask this one
+    /// rule, so a state never reports unmasked balances while a fresh read against the same engine
+    /// would mask them.
     private static func spendableMasked(by snapshot: SlipstreamSnapshot?) -> Bool {
         snapshot?.isRecovering != 1 && snapshot?.tipFresh != 1
     }

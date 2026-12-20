@@ -39,9 +39,11 @@ extension WalletSummary {
     }
 
     /// The [#1591] stale-tip protection as a pure transform: every account's balance is masked by
-    /// `AccountBalance.withSpendableMasked()`. Applied while `SDKFlags.chainTipUpdated == false`,
-    /// i.e. until the current run has refreshed the wallet DB chain tip. Extracted from
-    /// `ZcashRustBackend.getWalletSummary()` so the transform has a single, shared definition.
+    /// `AccountBalance.withSpendableMasked()`. `ZcashRustBackend.getWalletSummary()` applies it
+    /// while `SDKFlags.chainTipUpdated == false`, i.e. until the current run has refreshed the
+    /// wallet DB chain tip; `SlipstreamSynchronizer` applies it while its engine has not confirmed
+    /// the chain tip this run. Extracted from `ZcashRustBackend.getWalletSummary()` so the
+    /// transform has a single, shared definition.
     func withSpendableMasked() -> WalletSummary {
         WalletSummary(
             accountBalances: accountBalances.mapValues { $0.withSpendableMasked() },
