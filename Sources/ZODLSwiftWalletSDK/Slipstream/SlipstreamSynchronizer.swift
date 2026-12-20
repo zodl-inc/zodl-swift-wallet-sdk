@@ -1684,10 +1684,19 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
             return WalletBalanceSnapshots(visible: nil, local: local, isSpendableMasked: nil)
         }
         let snap = await engine.snapshot()
-        if snap?.isRecovering != 1 && snap?.tipFresh != 1 {
+        if Self.spendableMasked(by: snap) {
             return WalletBalanceSnapshots(visible: summary.withSpendableMasked(), local: local, isSpendableMasked: true)
         }
         return WalletBalanceSnapshots(visible: summary, local: local, isSpendableMasked: false)
+    }
+
+    /// Whether the [#1591] stale-tip mask applies to balances read against this engine snapshot:
+    /// the engine has not confirmed its chain tip this run and is not recovering. A missing
+    /// snapshot counts as masked, because nothing proves the tip is fresh. Every place that decides
+    /// whether published balances are masked asks this one rule, so a state built from carried
+    /// balances and one built from a fresh read can never disagree about the same engine.
+    private static func spendableMasked(by snapshot: SlipstreamSnapshot?) -> Bool {
+        snapshot?.isRecovering != 1 && snapshot?.tipFresh != 1
     }
 
     // ── Accounts / Balances ────────────────────────────────────────────────────
