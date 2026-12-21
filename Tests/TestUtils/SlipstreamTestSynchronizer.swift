@@ -4,6 +4,7 @@
 //
 
 import Foundation
+import os
 import XCTest
 @testable import ZODLSwiftWalletSDK
 
@@ -65,6 +66,12 @@ extension ZcashTestCase {
         // failure, exactly like the welding defaults above.
         let repository = TransactionRepositoryMock()
         repository.closeDBConnectionClosure = {}
+        // A tick re-reads the newest transactions whenever the engine's recovery flag flips, so a
+        // test that scripts a recovering snapshot reaches `find`, and the recovery filter's
+        // `unreconciledTxids`, too; the mock force-unwraps both return values, so they answer "none"
+        // rather than crashing the whole test run.
+        repository.findOffsetLimitKindReturnValue = []
+        repository.unreconciledTxidsReturnValue = []
         container.mock(type: TransactionRepository.self, isSingleton: true) { _ in repository }
 
         let initializer = Initializer(
@@ -152,6 +159,32 @@ final class RecordedSyncStatuses: @unchecked Sendable {
     }
 }
 
+/// A thread-safe record of every state a synchronizer published, in order — the full-state
+/// counterpart of `RecordedSyncStatuses`, for tests that compare balances and flags, not only the status.
+/// `firstSyncing` is the first `.syncing` state recorded, which after a restart is the state the new
+/// pass starts with.
+///
+/// `SynchronizerState` is not `Sendable`, so the lock holds the states unchecked; every access goes
+/// through it, which is what makes the recorder safe to fill from a Combine sink on another thread.
+final class RecordedStates: @unchecked Sendable {
+    private let states = OSAllocatedUnfairLock(uncheckedState: [SynchronizerState]())
+
+    var firstSyncing: SynchronizerState? {
+        states.withLockUnchecked { recorded in
+            recorded.first { state in
+                if case .syncing = state.internalSyncStatus { return true }
+                return false
+            }
+        }
+    }
+
+    func append(_ state: SynchronizerState) {
+        states.withLockUnchecked { recorded in
+            recorded.append(state)
+        }
+    }
+}
+
 /// One `.syncStalled` event, in a form a test can compare. `SynchronizerEvent` is not `Equatable`
 /// (its other cases carry model types that are not), so an assertion about the stall reports a host
 /// received would otherwise have to be written as a `compactMap` with a pattern match at every call
@@ -194,7 +227,7 @@ final class RecordedEvents: @unchecked Sendable {
 
 extension SlipstreamSnapshot {
     /// A snapshot of a healthy, mid-flight sync pass: state Syncing, a fresh chain tip, not
-    /// recovering, nothing stalled.
+    /// recovering, nothing stalled. `isRecovering: 1` scripts a pass still in recovery.
     ///
     /// `chainTip` is 0 by default, which is deliberate rather than lazy: the poll loop's background
     /// resubmission check is gated on `chainTip > 0`, so a zero tip keeps a lifecycle test's tick
@@ -212,7 +245,8 @@ extension SlipstreamSnapshot {
         rangesCompleted: UInt64 = 0,
         stalledSeconds: UInt32 = 0,
         tipFresh: UInt8 = 1,
-        txSetVersion: UInt64 = 0
+        txSetVersion: UInt64 = 0,
+        isRecovering: UInt8 = 0
     ) -> SlipstreamSnapshot {
         SlipstreamSnapshot(
             chainTip: chainTip,
@@ -224,7 +258,7 @@ extension SlipstreamSnapshot {
             passTotalBlocks: passTotalBlocks,
             spendableHint: spendableHint,
             rangesCompleted: rangesCompleted,
-            isRecovering: 0,
+            isRecovering: isRecovering,
             progressPermille: progressPermille,
             stalledSeconds: stalledSeconds,
             tipFresh: tipFresh,

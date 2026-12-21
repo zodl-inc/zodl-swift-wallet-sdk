@@ -73,25 +73,4 @@ final class SlipstreamPrePassScannedHeightTests: ZcashTestCase {
             nextIronwoodSubtreeIndex: 0
         )
     }
-
-    /// Every state the stream delivers, in order; `firstSyncing` is the pre-pass state of a restart.
-    private final class RecordedStates: @unchecked Sendable {
-        private let lock = NSLock()
-        private var states: [SynchronizerState] = []
-
-        var firstSyncing: SynchronizerState? {
-            lock.lock()
-            defer { lock.unlock() }
-            return states.first { state in
-                if case .syncing = state.internalSyncStatus { return true }
-                return false
-            }
-        }
-
-        func append(_ state: SynchronizerState) {
-            lock.lock()
-            states.append(state)
-            lock.unlock()
-        }
-    }
 }
