@@ -6,6 +6,33 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 # Unreleased
 
+# 9.0.1 - 2026-12-21
+
+## Fixed
+
+- The state a `SlipstreamSynchronizer` sync pass starts with now reports `SynchronizerState.isSpendableMasked == true`,
+  with spendable balances masked, whenever the pass starts without a confirmed chain tip: after a stop longer than the
+  chain-tip freshness window, after a server switch, after `restartSync(at:)`, after the synchronizer's own recovery
+  from a stalled sync, and on the first start of a new or restored wallet. It previously still reported the earlier
+  unmasked balances with `isSpendableMasked == false`, although `SlipstreamSynchronizer.getAccountsBalances()`
+  already returned masked balances at that moment. No call-site change is needed.
+
+## Checkpoints
+
+Mainnet
+
+````
+Sources/ZODLSwiftWalletSDK/Resources/checkpoints/mainnet/3690000.json
+...
+Sources/ZODLSwiftWalletSDK/Resources/checkpoints/mainnet/3697500.json
+````
+
+Testnet
+
+````
+Sources/ZODLSwiftWalletSDK/Resources/checkpoints/testnet/4760000.json
+````
+
 # 9.0.0 - 2026-12-18
 
 ## Added

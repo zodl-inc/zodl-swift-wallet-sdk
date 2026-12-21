@@ -751,17 +751,30 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
         // than 100 blocks drops to its own low reading at the pass's first scheduling round.
         // A wallet opened mid-catch-up reads 0 here; one resumed on the same handle reads its
         // catch-up's earlier position. Balances, and the mask flag describing them, carry
-        // over from prepare()'s emission — read from `latestState` rather than `currentlySpendableMasked`,
+        // over from the last state — read from `latestState` rather than `currentlySpendableMasked`,
         // which the reentrant actor may have already moved past this snapshot's balances (e.g. a
         // concurrent `getAccountsBalances()` call between the `await` above and here).
+        // The carried balances may predate the engine's own mask, though: a pass that starts
+        // without a confirmed tip (after a stop longer than the freshness window, a reopen on a new
+        // server or after a stall, or a wallet's first start) masks every live balance read from
+        // then on. Those balances are masked here, with the flag, so this state never reports
+        // unmasked balances while a read against the same engine would mask them. An empty carried
+        // set raises the flag too, on purpose, unlike `prepare`'s no-summary state: the engine is
+        // known to be masked here, and a client must not pair "not masked" with a masked read.
+        // Balances that are already masked carry over as they are, even when the engine is fresh
+        // again, until the next tick lifts the mask with a fresh read; masking them a second time
+        // would lose the transparent amount the first mask moved into `awaitingResolution`.
         let snap = await engine.snapshot()
         if let request { try torTransition.check(request) }
         isRunning = true
         startPolling()
         currentlyRecovering = snap?.isRecovering == 1
+        let masksCarriedBalances = Self.spendableMasked(by: snap) && !latestState.isSpendableMasked
         stateSubject.send(SynchronizerState(
             syncSessionID: UUID(),
-            accountsBalances: latestState.accountsBalances,
+            accountsBalances: masksCarriedBalances
+                ? latestState.accountsBalances.mapValues { $0.withSpendableMasked() }
+                : latestState.accountsBalances,
             localAccountsBalances: latestState.localAccountsBalances,
             internalSyncStatus: .syncing(
                 Float(snap?.progressPermille ?? 0) / 1000,
@@ -774,7 +787,7 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
             // whole chain as unsynced for the moment before the first in-pass state.
             fullyScannedHeight: latestState.fullyScannedHeight,
             isRecovering: currentlyRecovering,
-            isSpendableMasked: latestState.isSpendableMasked
+            isSpendableMasked: latestState.isSpendableMasked || masksCarriedBalances
         ))
     }
 
@@ -1684,10 +1697,20 @@ public actor SlipstreamSynchronizer: AwaitableStopSynchronizer {
             return WalletBalanceSnapshots(visible: nil, local: local, isSpendableMasked: nil)
         }
         let snap = await engine.snapshot()
-        if snap?.isRecovering != 1 && snap?.tipFresh != 1 {
+        if Self.spendableMasked(by: snap) {
             return WalletBalanceSnapshots(visible: summary.withSpendableMasked(), local: local, isSpendableMasked: true)
         }
         return WalletBalanceSnapshots(visible: summary, local: local, isSpendableMasked: false)
+    }
+
+    /// Whether the [#1591] stale-tip mask applies to balances read against this engine snapshot:
+    /// the engine has not confirmed its chain tip this run and is not recovering. A missing
+    /// snapshot counts as masked, because nothing proves the tip is fresh. Both places that decide
+    /// whether published balances are masked, a fresh read and the start of a pass, ask this one
+    /// rule, so a state never reports unmasked balances while a fresh read against the same engine
+    /// would mask them.
+    private static func spendableMasked(by snapshot: SlipstreamSnapshot?) -> Bool {
+        snapshot?.isRecovering != 1 && snapshot?.tipFresh != 1
     }
 
     // ── Accounts / Balances ────────────────────────────────────────────────────
