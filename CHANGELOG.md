@@ -6,6 +6,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 # Unreleased
 
+# 9.1.0 - 2026-12-21
+
 ## Added
 
 - `MigrationSourcePool` (`.orchard`, `.sapling`) and
