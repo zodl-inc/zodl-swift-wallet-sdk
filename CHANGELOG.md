@@ -30,6 +30,20 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   "Synchronizer.proposeImmediateMigration(accountUUID:sourcePool:) has no default implementation. Override this
   member in your Synchronizer conformer to provide migration support." Implement the two-argument form instead.
 
+## Checkpoints
+
+Mainnet
+
+````
+Sources/ZODLSwiftWalletSDK/Resources/checkpoints/mainnet/3700000.json
+````
+
+Testnet
+
+````
+Sources/ZODLSwiftWalletSDK/Resources/checkpoints/testnet/4770000.json
+````
+
 # 9.0.1 - 2026-12-21
 
 ## Fixed
