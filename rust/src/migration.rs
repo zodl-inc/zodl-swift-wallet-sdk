@@ -4757,7 +4757,7 @@ pub unsafe extern "C" fn zcashlc_migration_record_transfer_result(
 }
 
 /// Records a broadcast immediate-migration sweep (an ordinary send-max transaction proposed via
-/// `zcashlc_propose_send_max_transfer(orchard_only: true)`, built entirely outside the engine's
+/// `zcashlc_propose_send_max_transfer` with `OrchardMigrationSweep`, built entirely outside the engine's
 /// plan cache). The immediate lane surfaces ONLY through [`zcashlc_migration_progress`]: a
 /// pending (unmined, unexpired) recorded sweep reports a `0` of `1` snapshot flagged
 /// `is_immediate`; once mined or expired it reports nothing (mined = consumed, expired = the

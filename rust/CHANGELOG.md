@@ -6,7 +6,18 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Added
+
+- `FfiSendMaxLane`, an enum with the constants `UserSendMax`, `OrchardMigrationSweep` and
+  `SaplingMigrationSweep`, which selects the proposal `zcashlc_propose_send_max_transfer` builds.
+
 ### Changed
+
+- `zcashlc_propose_send_max_transfer` takes `FfiSendMaxLane lane` in place of `bool orchard_only`: pass
+  `UserSendMax` where you passed `false` and `OrchardMigrationSweep` where you passed `true`. The new
+  `SaplingMigrationSweep` sweeps the account's spendable Sapling notes only into Ironwood, with no size
+  bound, and reports a sweep that is too large or over ZIP 218's limits as the Orchard sweep does.
+  `size_bound` applies to `UserSendMax` only.
 
 - `zcashlc_transaction_data_requests` returns the history requests of the wallet's post-quantum receivers,
   which it left out before. The `TransactionsInvolvingAddress` variant of `FfiTransactionDataRequest` gains a

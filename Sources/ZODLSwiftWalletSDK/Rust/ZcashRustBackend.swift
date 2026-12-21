@@ -440,15 +440,24 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
     }
 
     /// Which send-max `zcashlc_propose_send_max_transfer` proposes: the user's, held to a size
-    /// bound, or the immediate migration lane's Orchard-only sweep, which takes no bound and is held
-    /// to the relay limit of ZIP 273 alone.
+    /// bound, or one of the immediate migration lane's single-pool sweeps, which take no bound and
+    /// are held to the relay limit of ZIP 273 alone.
     private enum SendMaxLane {
         case user(TransactionSizeBound)
         case orchardMigration
+        case saplingMigration
 
-        var orchardOnly: Bool {
-            if case .orchardMigration = self { return true }
-            return false
+        var ffiLane: FfiSendMaxLane {
+            switch self {
+            case .user: return UserSendMax
+            case .orchardMigration: return OrchardMigrationSweep
+            case .saplingMigration: return SaplingMigrationSweep
+            }
+        }
+
+        var isMigrationSweep: Bool {
+            if case .user = self { return false }
+            return true
         }
 
         var sizeBound: TransactionSizeBound {
@@ -464,7 +473,6 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
         ffiMode: FfiMaxSpendMode,
         lane: SendMaxLane
     ) throws -> FfiProposal {
-        let orchardOnly = lane.orchardOnly
         let proposal = zcashlc_propose_send_max_transfer(
             dbData.0,
             dbData.1,
@@ -474,16 +482,16 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
             memo?.bytes,
             ffiMode,
             confirmationsPolicy.toBackend(),
-            orchardOnly,
+            lane.ffiLane,
             lane.sizeBound.ffiValue
         )
 
         guard let proposal else {
             let fallback = "`proposeSendMaxTransfer` failed with unknown error"
 
-            // The immediate migration lane (`orchardOnly`) keeps the mapping it has always had;
-            // only the user's send-max reports the send-max cases.
-            if orchardOnly {
+            // The immediate migration lane keeps the mapping it has always had; only the user's
+            // send-max reports the send-max cases.
+            if lane.isMigrationSweep {
                 throw proposalError(fallback: fallback, wrap: ZcashError.rustProposeSendMaxTransfer)
             }
 
