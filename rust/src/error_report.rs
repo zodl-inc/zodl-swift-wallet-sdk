@@ -435,7 +435,7 @@ impl ClassifiedError {
     /// [`ErrorKind::InsufficientFunds`] with its amounts. Building a proposal's transactions and
     /// the turnstile use [`Self::classify`] alone, so they report as they always have. The
     /// immediate migration lane adds only the oversized sweep to it; see
-    /// [`crate::propose_orchard_only_send_max`].
+    /// [`crate::propose_migration_sweep`].
     pub fn classify_proposing<DbE, CtE, SelE, FeeE, ChE, NoteRef>(
         context: &'static str,
         e: &WalletError<DbE, CtE, SelE, FeeE, ChE, NoteRef>,

@@ -3909,25 +3909,25 @@ class SynchronizerMock: Synchronizer {
 
     // MARK: - proposeImmediateMigration
 
-    var proposeImmediateMigrationAccountUUIDThrowableError: Error?
-    var proposeImmediateMigrationAccountUUIDCallsCount = 0
-    var proposeImmediateMigrationAccountUUIDCalled: Bool {
-        return proposeImmediateMigrationAccountUUIDCallsCount > 0
+    var proposeImmediateMigrationAccountUUIDSourcePoolThrowableError: Error?
+    var proposeImmediateMigrationAccountUUIDSourcePoolCallsCount = 0
+    var proposeImmediateMigrationAccountUUIDSourcePoolCalled: Bool {
+        return proposeImmediateMigrationAccountUUIDSourcePoolCallsCount > 0
     }
-    var proposeImmediateMigrationAccountUUIDReceivedAccountUUID: AccountUUID?
-    var proposeImmediateMigrationAccountUUIDReturnValue: ImmediateMigrationProposal!
-    var proposeImmediateMigrationAccountUUIDClosure: ((AccountUUID) async throws -> ImmediateMigrationProposal)?
+    var proposeImmediateMigrationAccountUUIDSourcePoolReceivedArguments: (accountUUID: AccountUUID, sourcePool: MigrationSourcePool)?
+    var proposeImmediateMigrationAccountUUIDSourcePoolReturnValue: ImmediateMigrationProposal!
+    var proposeImmediateMigrationAccountUUIDSourcePoolClosure: ((AccountUUID, MigrationSourcePool) async throws -> ImmediateMigrationProposal)?
 
-    func proposeImmediateMigration(accountUUID: AccountUUID) async throws -> ImmediateMigrationProposal {
-        if let error = proposeImmediateMigrationAccountUUIDThrowableError {
+    func proposeImmediateMigration(accountUUID: AccountUUID, sourcePool: MigrationSourcePool) async throws -> ImmediateMigrationProposal {
+        if let error = proposeImmediateMigrationAccountUUIDSourcePoolThrowableError {
             throw error
         }
-        proposeImmediateMigrationAccountUUIDCallsCount += 1
-        proposeImmediateMigrationAccountUUIDReceivedAccountUUID = accountUUID
-        if let closure = proposeImmediateMigrationAccountUUIDClosure {
-            return try await closure(accountUUID)
+        proposeImmediateMigrationAccountUUIDSourcePoolCallsCount += 1
+        proposeImmediateMigrationAccountUUIDSourcePoolReceivedArguments = (accountUUID: accountUUID, sourcePool: sourcePool)
+        if let closure = proposeImmediateMigrationAccountUUIDSourcePoolClosure {
+            return try await closure(accountUUID, sourcePool)
         } else {
-            return proposeImmediateMigrationAccountUUIDReturnValue
+            return proposeImmediateMigrationAccountUUIDSourcePoolReturnValue
         }
     }
 
@@ -6826,27 +6826,27 @@ class ZcashRustBackendWeldingMock: ZcashRustBackendWelding {
         }
     }
 
-    // MARK: - proposeSendMaxTransfer
+    // MARK: - proposeImmediateMigrationSweep
 
-    var proposeSendMaxTransferAccountUUIDRecipientMemoOrchardOnlyThrowableError: Error?
-    var proposeSendMaxTransferAccountUUIDRecipientMemoOrchardOnlyCallsCount = 0
-    var proposeSendMaxTransferAccountUUIDRecipientMemoOrchardOnlyCalled: Bool {
-        return proposeSendMaxTransferAccountUUIDRecipientMemoOrchardOnlyCallsCount > 0
+    var proposeImmediateMigrationSweepAccountUUIDRecipientSourcePoolThrowableError: Error?
+    var proposeImmediateMigrationSweepAccountUUIDRecipientSourcePoolCallsCount = 0
+    var proposeImmediateMigrationSweepAccountUUIDRecipientSourcePoolCalled: Bool {
+        return proposeImmediateMigrationSweepAccountUUIDRecipientSourcePoolCallsCount > 0
     }
-    var proposeSendMaxTransferAccountUUIDRecipientMemoOrchardOnlyReceivedArguments: (accountUUID: AccountUUID, recipient: String, memo: MemoBytes?, orchardOnly: Bool)?
-    var proposeSendMaxTransferAccountUUIDRecipientMemoOrchardOnlyReturnValue: FfiProposal!
-    var proposeSendMaxTransferAccountUUIDRecipientMemoOrchardOnlyClosure: ((AccountUUID, String, MemoBytes?, Bool) async throws -> FfiProposal)?
+    var proposeImmediateMigrationSweepAccountUUIDRecipientSourcePoolReceivedArguments: (accountUUID: AccountUUID, recipient: UnifiedAddress, sourcePool: MigrationSourcePool)?
+    var proposeImmediateMigrationSweepAccountUUIDRecipientSourcePoolReturnValue: FfiProposal!
+    var proposeImmediateMigrationSweepAccountUUIDRecipientSourcePoolClosure: ((AccountUUID, UnifiedAddress, MigrationSourcePool) async throws -> FfiProposal)?
 
-    func proposeSendMaxTransfer(accountUUID: AccountUUID, recipient: String, memo: MemoBytes?, orchardOnly: Bool) async throws -> FfiProposal {
-        if let error = proposeSendMaxTransferAccountUUIDRecipientMemoOrchardOnlyThrowableError {
+    func proposeImmediateMigrationSweep(accountUUID: AccountUUID, recipient: UnifiedAddress, sourcePool: MigrationSourcePool) async throws -> FfiProposal {
+        if let error = proposeImmediateMigrationSweepAccountUUIDRecipientSourcePoolThrowableError {
             throw error
         }
-        proposeSendMaxTransferAccountUUIDRecipientMemoOrchardOnlyCallsCount += 1
-        proposeSendMaxTransferAccountUUIDRecipientMemoOrchardOnlyReceivedArguments = (accountUUID: accountUUID, recipient: recipient, memo: memo, orchardOnly: orchardOnly)
-        if let closure = proposeSendMaxTransferAccountUUIDRecipientMemoOrchardOnlyClosure {
-            return try await closure(accountUUID, recipient, memo, orchardOnly)
+        proposeImmediateMigrationSweepAccountUUIDRecipientSourcePoolCallsCount += 1
+        proposeImmediateMigrationSweepAccountUUIDRecipientSourcePoolReceivedArguments = (accountUUID: accountUUID, recipient: recipient, sourcePool: sourcePool)
+        if let closure = proposeImmediateMigrationSweepAccountUUIDRecipientSourcePoolClosure {
+            return try await closure(accountUUID, recipient, sourcePool)
         } else {
-            return proposeSendMaxTransferAccountUUIDRecipientMemoOrchardOnlyReturnValue
+            return proposeImmediateMigrationSweepAccountUUIDRecipientSourcePoolReturnValue
         }
     }
 

@@ -915,9 +915,18 @@ public struct MigrationRunEstimate: Equatable, Sendable {
     }
 }
 
-/// The proposal for the immediate (single-transaction) Orchard -> Ironwood migration, as returned
-/// by `Synchronizer.proposeImmediateMigration(accountUUID:)`: an ordinary send-max transaction that
-/// sweeps the account's whole spendable Orchard balance to its own address. Unlike
+/// The shielded pool an immediate migration sweep spends from.
+public enum MigrationSourcePool: Equatable, Sendable {
+    /// Spends the account's spendable Orchard notes only.
+    case orchard
+    /// Spends the account's spendable Sapling notes only.
+    case sapling
+}
+
+/// The proposal for the immediate (single-transaction) migration to Ironwood, as returned
+/// by `Synchronizer.proposeImmediateMigration(accountUUID:sourcePool:)`: an ordinary send-max
+/// transaction that sweeps the account's whole spendable balance in the chosen
+/// ``MigrationSourcePool`` to its own address. Unlike
 /// `MigrationSchedule`, this is held entirely by the caller -- there is no engine plan cache behind
 /// it, so nothing about it can go stale beyond the proposal's own validity window.
 public struct ImmediateMigrationProposal: Equatable {
@@ -926,7 +935,7 @@ public struct ImmediateMigrationProposal: Equatable {
     /// accounts) exactly like any other ordinary transfer.
     public let proposal: Proposal
     /// The net swept amount -- what arrives in the Ironwood pool once mined. The proposal's single
-    /// payment value: the account's spendable Orchard notes, minus `fee`.
+    /// payment value: the account's spendable notes in the source pool, minus `fee`.
     public let amount: Zatoshi
     /// The fee this proposal pays, per `Proposal.totalFeeRequired()`.
     public let fee: Zatoshi

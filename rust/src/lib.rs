@@ -3488,11 +3488,12 @@ pub unsafe extern "C" fn zcashlc_propose_transfer(
 /// - `to` must be non-null and must point to a null-terminated UTF-8 string.
 /// - `memo` must either be null (indicating an empty memo or a transparent recipient) or point to a
 ///   512-byte array.
-/// - `orchard_only`: when `true`, restricts the spendable pools to Orchard alone (the Orchard→
-///   Ironwood immediate migration lane's sweep, which must not draw on Sapling funds); when
-///   `false`, spends from both Sapling and Orchard (pre-existing behavior).
-/// - `size_bound`: as for [`zcashlc_propose_transfer`], for the user's send-max only. It is
-///   ignored when `orchard_only` is `true`: the migration lane is never bounded.
+/// - `lane`: `UserSendMax` spends from both Sapling and Orchard. `OrchardMigrationSweep` and
+///   `SaplingMigrationSweep` are the immediate migration lane's sweeps into Ironwood, each
+///   restricted to the spendable notes of its one source pool, so a sweep never draws on the
+///   other pool's funds.
+/// - `size_bound`: as for [`zcashlc_propose_transfer`], for `UserSendMax` only. It is ignored by
+///   both migration sweeps: the migration lane is never bounded.
 /// - Call [`zcashlc_free_boxed_slice`] to free the memory associated with the returned
 ///   pointer when done using it.
 #[unsafe(no_mangle)]
@@ -3506,7 +3507,7 @@ pub unsafe extern "C" fn zcashlc_propose_send_max_transfer(
     memo: *const u8,
     mode: ffi::MaxSpendMode,
     confirmations_policy: ffi::ConfirmationsPolicy,
-    orchard_only: bool,
+    lane: ffi::SendMaxLane,
     size_bound: ffi::FfiTransactionSizeBound,
 ) -> *mut ffi::BoxedSlice {
     const CONTEXT: &str = "propose_send_max_transfer";
@@ -3523,28 +3524,41 @@ pub unsafe extern "C" fn zcashlc_propose_send_max_transfer(
         let confirmation_policy = wallet::ConfirmationsPolicy::try_from(confirmations_policy)?;
 
         // UPSTREAM(lrz): send-max cannot spend post-quantum coins: propose_send_max_transfer takes only shielded pools
-        let proposal = if orchard_only {
-            propose_orchard_only_send_max(
+        let proposal = match lane {
+            ffi::SendMaxLane::UserSendMax => {
+                let request = send_max::SendMaxRequest {
+                    pools: &send_max::SEND_MAX_POOLS,
+                    mode,
+                    recipient: to,
+                    memo,
+                    confirmations_policy: confirmation_policy,
+                    size_bound: size_bound::TransactionSizeBound::try_from(size_bound)?,
+                };
+
+                send_max::propose(&mut db_data, &network, account_uuid, request, CONTEXT)?
+            }
+            ffi::SendMaxLane::OrchardMigrationSweep => propose_migration_sweep(
                 &mut db_data,
                 &network,
                 account_uuid,
+                ShieldedPool::Orchard,
                 to,
                 memo,
                 mode,
                 confirmation_policy,
                 CONTEXT,
-            )?
-        } else {
-            let request = send_max::SendMaxRequest {
-                pools: &send_max::SEND_MAX_POOLS,
-                mode,
-                recipient: to,
+            )?,
+            ffi::SendMaxLane::SaplingMigrationSweep => propose_migration_sweep(
+                &mut db_data,
+                &network,
+                account_uuid,
+                ShieldedPool::Sapling,
+                to,
                 memo,
-                confirmations_policy: confirmation_policy,
-                size_bound: size_bound::TransactionSizeBound::try_from(size_bound)?,
-            };
-
-            send_max::propose(&mut db_data, &network, account_uuid, request, CONTEXT)?
+                mode,
+                confirmation_policy,
+                CONTEXT,
+            )?,
         };
 
         let encoded = Proposal::from_standard_proposal(&proposal).encode_to_vec();
@@ -3555,19 +3569,20 @@ pub unsafe extern "C" fn zcashlc_propose_send_max_transfer(
 }
 
 /// The immediate migration lane's proposal, behind `zcashlc_propose_send_max_transfer` with
-/// `orchard_only` true.
+/// `OrchardMigrationSweep` or `SaplingMigrationSweep`.
 ///
-/// The lane sweeps what the turnstile is for, and must not drag Sapling value (or value already
-/// sitting in Ironwood) along with it. It takes no size bound and no send-max classification.
+/// The lane sweeps the spendable notes of `source` alone, and must not drag the other pool's value
+/// (or value already sitting in Ironwood) along with it. It takes no size bound and no send-max classification.
 /// Upstream holds the sweep to the relay limit of ZIP 273
 /// ([`MaxTransactionSize::ZIP_273_DEFAULT`]), above which nodes do not relay it, and a sweep over
 /// it fails as [`ErrorKind::TransactionTooLarge`], as the user's Send Max does, so the wallet can
 /// tell the user why. It is generic only so the synthetic test wallet can drive it.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn propose_orchard_only_send_max<DbT, P>(
+pub(crate) fn propose_migration_sweep<DbT, P>(
     db_data: &mut DbT,
     network: &P,
     account_uuid: <DbT as InputSource>::AccountId,
+    source: ShieldedPool,
     to: ZcashAddress,
     memo: Option<MemoBytes>,
     mode: MaxSpendMode,
@@ -3583,7 +3598,7 @@ where
     let locked_input_policy = LockedInputPolicy::Exclude;
     let max_transaction_size = MaxTransactionSize::ZIP_273_DEFAULT;
     let lock_inputs = None;
-    let spend_pools: &[ShieldedPool] = &[ShieldedPool::Orchard];
+    let spend_pools: &[ShieldedPool] = &[source];
 
     propose_send_max_transfer::<_, _, _, Infallible>(
         db_data,

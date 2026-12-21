@@ -44,7 +44,8 @@ use zcash_client_sqlite::{
 use zcash_keys::{address::Address, keys::transparent::pq::PqKeyIndex};
 use zcash_primitives::{block::BlockHash, transaction::TxId};
 use zcash_protocol::{
-    consensus::BlockHeight, local_consensus::LocalNetwork, memo::MemoBytes, value::Zatoshis,
+    ShieldedPool, consensus::BlockHeight, local_consensus::LocalNetwork, memo::MemoBytes,
+    value::Zatoshis,
 };
 
 use super::{
@@ -725,11 +726,12 @@ fn shielding_and_migration_never_spend_pq_coins() {
             .unwrap();
     assert_eq!(transparent_inputs(&turnstile), []);
 
-    // The immediate migration lane, `zcashlc_propose_send_max_transfer` with `orchard_only`.
-    let lane = crate::propose_orchard_only_send_max(
+    // The immediate migration lane, `zcashlc_propose_send_max_transfer` with `OrchardMigrationSweep`.
+    let lane = crate::propose_migration_sweep(
         st.wallet_mut(),
         &network,
         account,
+        ShieldedPool::Orchard,
         recipient(),
         None,
         MaxSpendMode::MaxSpendable,

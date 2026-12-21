@@ -1,12 +1,12 @@
 //! Sending an account's entire spendable shielded balance to one recipient.
 //!
 //! The user's send-max goes through [`propose`]: `zcashlc_propose_send_max_transfer` with
-//! `orchard_only` false (the wallet's Send Max and the gift card sweep). [`propose`] is the
+//! `SendMaxLane::UserSendMax` (the wallet's Send Max and the gift card sweep). [`propose`] is the
 //! only place that pins the fee rule and the input locking behaviour for it, applies the
 //! caller's [`TransactionSizeBound`], and sorts the failures `zcash_client_backend` reports into
 //! the [`ErrorKind`]s a wallet branches on.
 //!
-//! The migration lanes do not use it: the immediate migration lane (`orchard_only` true) and
+//! The migration lanes do not use it: the immediate migration lane (`SendMaxLane::OrchardMigrationSweep` or `SendMaxLane::SaplingMigrationSweep`) and
 //! the single-shot Orchard to Ironwood turnstile in [`crate::migration_turnstile`] call
 //! upstream's `propose_send_max_transfer` directly, with no size bound and without this
 //! classification; the immediate lane reports only a sweep over the relay limit as this one does.

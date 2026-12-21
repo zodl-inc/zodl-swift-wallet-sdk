@@ -718,19 +718,18 @@ actor OrchardMigration {
     }
 
     /// Proposes the immediate (single-transaction) migration: an ordinary send-max that spends ALL
-    /// spendable Orchard notes and pays everything minus the ZIP-317 fee to the account's own
+    /// spendable notes in `sourcePool` and pays everything minus the ZIP-317 fee to the account's own
     /// unified address -- post-NU6.3 the payment lands in the Ironwood pool (the UA's Orchard
     /// receiver doubles as the Ironwood receiver). Entirely outside the migration engine: the
     /// returned proposal is an ORDINARY proposal held by the caller, so no engine plan-cache
     /// staleness applies to it (unlike ``proposeMigrationTransfers()``).
-    func proposeImmediateMigration() async throws -> ImmediateMigrationProposal {
+    func proposeImmediateMigration(sourcePool: MigrationSourcePool) async throws -> ImmediateMigrationProposal {
         try requireRegisteredNetwork()
         let ownAddress = try await welding.getCurrentAddress(accountUUID: accountUUID)
-        let ffiProposal = try await welding.proposeSendMaxTransfer(
+        let ffiProposal = try await welding.proposeImmediateMigrationSweep(
             accountUUID: accountUUID,
-            recipient: ownAddress.stringEncoded,
-            memo: nil,
-            orchardOnly: true
+            recipient: ownAddress,
+            sourcePool: sourcePool
         )
         let proposal = Proposal(inner: ffiProposal, isMigration: true)
         let fee = proposal.totalFeeRequired()

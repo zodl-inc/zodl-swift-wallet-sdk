@@ -856,28 +856,23 @@ protocol ZcashRustBackendWelding {
     ///   `rustMigrationProposeTransfers` if the rust layer returns an error.
     func migrationProposeTransfers(for account: AccountUUID) async throws -> MigrationSchedule
 
-    /// Proposes a "send everything" transaction that sweeps the account's whole spendable balance
-    /// (minus the ZIP-317 fee) to a single recipient, restricted to the given shielded-pool scope.
-    /// Used by the Orchard -> Ironwood immediate migration lane (``OrchardMigration/proposeImmediateMigration()``,
-    /// `orchardOnly: true`) to sweep the account's spendable Orchard notes to its own address,
-    /// entirely outside the migration engine -- the returned proposal is an ORDINARY proposal, held
-    /// by the caller like any other transfer.
+    /// Proposes the immediate-migration sweep: a "send everything" transaction that spends the
+    /// account's whole spendable balance in `sourcePool` (minus the ZIP-317 fee) to a single
+    /// recipient, entirely outside the migration engine -- the returned proposal is an ORDINARY
+    /// proposal, held by the caller like any other transfer. An Orchard sweep never draws on
+    /// Sapling funds; a Sapling sweep spends spendable Sapling notes only.
     ///
     /// - Parameter accountUUID: index of the given account.
-    /// - Parameter recipient: recipient address.
-    /// - Parameter memo: the `MemoBytes` for this transaction. Pass `nil` when sending to transparent receivers.
-    /// - Parameter orchardOnly: when `true`, restricts spendable notes to the Orchard pool alone (the
-    ///   immediate migration sweep, which must not draw on Sapling funds); when `false`, spends from
-    ///   both Sapling and Orchard (pre-existing behavior).
-    /// - Throws: when `orchardOnly` is `true`, `rustProposeSendMaxTransfer`, `rustProposalScanRequired`,
+    /// - Parameter recipient: the account's own unified address, which receives the swept value.
+    /// - Parameter sourcePool: the pool to sweep.
+    /// - Throws: `rustProposeSendMaxTransfer`, `rustProposalScanRequired`,
     ///   `rustProposalInsufficientFunds`, or `rustProposalTransactionTooLarge` for a sweep over the relay
-    ///   limit of ZIP 273; when `false`, whatever `proposeSendMaxTransfer(accountUUID:to:memo:mode:)`
-    ///   throws.
-    func proposeSendMaxTransfer(
+    ///   limit of ZIP 273. A Sapling sweep that cannot fit one transaction throws
+    ///   `rustProposalTransactionTooLarge` or `rustProposalShieldedActionLimitExceeded`.
+    func proposeImmediateMigrationSweep(
         accountUUID: AccountUUID,
-        recipient: String,
-        memo: MemoBytes?,
-        orchardOnly: Bool
+        recipient: UnifiedAddress,
+        sourcePool: MigrationSourcePool
     ) async throws -> FfiProposal
 
     /// Pre-signs and persists every transfer in `schedule` (a no-op when a matching non-terminal
@@ -1031,7 +1026,7 @@ protocol ZcashRustBackendWelding {
     ) async throws
 
     /// Records a broadcast immediate-migration sweep (an ordinary send-max transaction proposed via
-    /// ``proposeSendMaxTransfer(accountUUID:recipient:memo:orchardOnly:)`` with `orchardOnly: true`,
+    /// ``proposeImmediateMigrationSweep(accountUUID:recipient:sourcePool:)``,
     /// built entirely outside the migration engine) so the platform's migration state machine
     /// reports it: `InProgress` (0 of 1) while unmined, `Complete` once mined, or a re-offer
     /// (`NotStarted`) if it expires unmined. One row per account: a new record supersedes any
