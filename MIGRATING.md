@@ -4,8 +4,16 @@
 
 `proposeImmediateMigration(accountUUID:sourcePool:)` is now the `Synchronizer` requirement.
 `proposeImmediateMigration(accountUUID:)` stays as a protocol extension method that forwards
-`.orchard`, so callers compile unchanged. A conformer or test double that implemented the
-one-argument form must implement the two-argument form.
+`.orchard`, so callers compile unchanged.
+
+A conformer or test double that implements only the one-argument form still compiles, but that
+method no longer satisfies a requirement. A call through `Synchronizer` (an `any Synchronizer`
+value, or a generic constrained to `Synchronizer`) reaches the default
+`proposeImmediateMigration(accountUUID:sourcePool:)` instead, and that default throws. The error is
+not a `ZcashError`; its `localizedDescription` is
+"Synchronizer.proposeImmediateMigration(accountUUID:sourcePool:) has no default implementation.
+Override this member in your Synchronizer conformer to provide migration support." Implement the
+two-argument form instead.
 
 Before:
 

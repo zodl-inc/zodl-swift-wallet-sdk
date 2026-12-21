@@ -422,6 +422,33 @@ fn the_orchard_sweep_leaves_sapling_notes_behind() {
     );
 }
 
+/// More Sapling notes than one transaction can spend within the relay limit of ZIP 273 (the size
+/// estimate counts a Sapling spend in its 384-byte v4 form, so the limit of 320,000 bytes holds
+/// about 800 of them), though few enough to fit a block.
+const SAPLING_NOTES_OVER_RELAY_LIMIT: usize = 900;
+
+/// Where NU7 is not active, ZIP 218 sets no limit, so a Sapling sweep over the relay limit is
+/// refused when it is proposed as [`ErrorKind::TransactionTooLarge`], with the same message as the
+/// user's Send Max over the same wallet. Where NU7 is active, ZIP 218's limit refuses the sweep
+/// first, at about a third of the relay limit (the next test).
+#[test]
+fn the_sapling_sweep_over_the_relay_limit_is_refused_as_too_large() {
+    let mut st = wallet_with_sapling_notes_on(
+        TestBuilder::<(), ()>::DEFAULT_NETWORK,
+        SAPLING_NOTES_OVER_RELAY_LIMIT,
+    );
+
+    let lane =
+        propose_sweep(&mut st, ShieldedPool::Sapling).expect_err("the sweep is too large to relay");
+    assert_eq!(lane.kind(), ErrorKind::TransactionTooLarge);
+    assert_eq!(lane.amounts(), None);
+
+    let recipient = external_recipient(&st);
+    let user = refusal(&mut st, user_send_max(recipient, None));
+    assert_eq!(user.kind(), ErrorKind::TransactionTooLarge);
+    assert_eq!(lane.message(), user.message());
+}
+
 /// A Sapling sweep of more notes than ZIP 218 lets one transaction hold is refused as an action
 /// limit, as the user's Send Max over the same wallet is.
 #[test]

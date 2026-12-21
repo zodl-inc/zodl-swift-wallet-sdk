@@ -2726,12 +2726,21 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
         recipient: UnifiedAddress,
         sourcePool: MigrationSourcePool
     ) async throws -> FfiProposal {
+        // Exhaustive, so a new source pool cannot fall through to another pool's sweep.
+        let lane: SendMaxLane
+        switch sourcePool {
+        case .orchard:
+            lane = .orchardMigration
+        case .sapling:
+            lane = .saplingMigration
+        }
+
         return try proposeSendMaxTransfer(
             accountUUID: accountUUID,
             address: recipient.stringEncoded,
             memo: nil,
             ffiMode: MaxSpendable,
-            lane: sourcePool == .sapling ? .saplingMigration : .orchardMigration
+            lane: lane
         )
     }
 
