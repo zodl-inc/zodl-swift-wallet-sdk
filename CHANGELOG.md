@@ -6,6 +6,24 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 # Unreleased
 
+## Added
+
+- `MigrationSourcePool` (`.orchard`, `.sapling`) and
+  `Synchronizer.proposeImmediateMigration(accountUUID:sourcePool:)`. With `.sapling` it sweeps the account's
+  spendable Sapling notes, and only those, to the account's own unified address in one transaction, so the value
+  lands in Ironwood. The swept amount is visible on chain as it crosses pools, as with the Orchard sweep, and the
+  transaction pays a ZIP 317 fee. It throws `rustProposalTransactionTooLarge` or
+  `rustProposalShieldedActionLimitExceeded` when the Sapling notes do not fit one transaction. Building the
+  transaction needs the Sapling proving parameters, which `createProposedTransactions(proposal:spendingKey:)`
+  downloads.
+
+## Changed
+
+- The `Synchronizer` requirement is now `proposeImmediateMigration(accountUUID:sourcePool:)`. Callers of
+  `proposeImmediateMigration(accountUUID:)` compile unchanged and get the Orchard sweep, because it is now a
+  protocol extension method that forwards `.orchard`. Any conformer or test double must implement the
+  two-argument form instead of the one-argument form.
+
 # 9.0.1 - 2026-12-21
 
 ## Fixed

@@ -1055,21 +1055,43 @@ final class MigrationLogicTests: ZcashTestCase {
         let welding = ZcashRustBackendWeldingMock()
         let ownAddress = UnifiedAddress(validatedEncoding: Self.uaString, networkType: .testnet)
         welding.getCurrentAddressAccountUUIDReturnValue = ownAddress
-        welding.proposeSendMaxTransferAccountUUIDRecipientMemoOrchardOnlyReturnValue = Self.makeSendMaxProposal(
+        welding.proposeImmediateMigrationSweepAccountUUIDRecipientSourcePoolReturnValue = Self.makeSendMaxProposal(
             inputValues: [1_000_000],
             changeValues: [],
             fee: 10_000
         )
         let migration = makeMigration(welding: welding, account: accountA)
 
-        _ = try await migration.proposeImmediateMigration()
+        _ = try await migration.proposeImmediateMigration(sourcePool: .orchard)
 
         XCTAssertEqual(welding.getCurrentAddressAccountUUIDReceivedAccountUUID, accountA)
-        let received = welding.proposeSendMaxTransferAccountUUIDRecipientMemoOrchardOnlyReceivedArguments
+        let received = welding.proposeImmediateMigrationSweepAccountUUIDRecipientSourcePoolReceivedArguments
         XCTAssertEqual(received?.accountUUID, accountA)
-        XCTAssertEqual(received?.recipient, ownAddress.stringEncoded)
-        XCTAssertNil(received?.memo)
-        XCTAssertEqual(received?.orchardOnly, true)
+        XCTAssertEqual(received?.recipient, ownAddress)
+        XCTAssertEqual(received?.sourcePool, .orchard)
+    }
+
+    /// The Sapling sweep asks the welding for the Sapling pool and pays the account's own address;
+    /// the amount is the swept input total minus the fee, exactly as for the Orchard sweep.
+    func testProposeImmediateMigrationSaplingSweepsToTheOwnAddress() async throws {
+        let welding = ZcashRustBackendWeldingMock()
+        let ownAddress = UnifiedAddress(validatedEncoding: Self.uaString, networkType: .testnet)
+        welding.getCurrentAddressAccountUUIDReturnValue = ownAddress
+        welding.proposeImmediateMigrationSweepAccountUUIDRecipientSourcePoolReturnValue = Self.makeSendMaxProposal(
+            inputValues: [600_000, 400_000],
+            changeValues: [],
+            fee: 15_000
+        )
+        let migration = makeMigration(welding: welding, account: accountA)
+
+        let proposal = try await migration.proposeImmediateMigration(sourcePool: .sapling)
+
+        let received = welding.proposeImmediateMigrationSweepAccountUUIDRecipientSourcePoolReceivedArguments
+        XCTAssertEqual(received?.accountUUID, accountA)
+        XCTAssertEqual(received?.recipient, ownAddress)
+        XCTAssertEqual(received?.sourcePool, .sapling)
+        XCTAssertEqual(proposal.fee, Zatoshi(15_000))
+        XCTAssertEqual(proposal.amount, Zatoshi(600_000 + 400_000 - 15_000))
     }
 
     /// The core decode: `amount` is the net value that crosses into Ironwood (input total minus the
@@ -1080,14 +1102,14 @@ final class MigrationLogicTests: ZcashTestCase {
     func testProposeImmediateMigrationDecodesNetAmountAndFee() async throws {
         let welding = ZcashRustBackendWeldingMock()
         welding.getCurrentAddressAccountUUIDReturnValue = UnifiedAddress(validatedEncoding: Self.uaString, networkType: .testnet)
-        welding.proposeSendMaxTransferAccountUUIDRecipientMemoOrchardOnlyReturnValue = Self.makeSendMaxProposal(
+        welding.proposeImmediateMigrationSweepAccountUUIDRecipientSourcePoolReturnValue = Self.makeSendMaxProposal(
             inputValues: [600_000, 400_000],
             changeValues: [],
             fee: 15_000
         )
         let migration = makeMigration(welding: welding, account: accountA)
 
-        let proposal = try await migration.proposeImmediateMigration()
+        let proposal = try await migration.proposeImmediateMigration(sourcePool: .orchard)
 
         XCTAssertEqual(proposal.fee, Zatoshi(15_000))
         XCTAssertEqual(proposal.amount, Zatoshi(600_000 + 400_000 - 15_000))
@@ -1100,14 +1122,14 @@ final class MigrationLogicTests: ZcashTestCase {
     func testProposeImmediateMigrationSubtractsAnyDeclaredChangeFromTheAmount() async throws {
         let welding = ZcashRustBackendWeldingMock()
         welding.getCurrentAddressAccountUUIDReturnValue = UnifiedAddress(validatedEncoding: Self.uaString, networkType: .testnet)
-        welding.proposeSendMaxTransferAccountUUIDRecipientMemoOrchardOnlyReturnValue = Self.makeSendMaxProposal(
+        welding.proposeImmediateMigrationSweepAccountUUIDRecipientSourcePoolReturnValue = Self.makeSendMaxProposal(
             inputValues: [1_000_000],
             changeValues: [50_000],
             fee: 10_000
         )
         let migration = makeMigration(welding: welding, account: accountA)
 
-        let proposal = try await migration.proposeImmediateMigration()
+        let proposal = try await migration.proposeImmediateMigration(sourcePool: .orchard)
 
         XCTAssertEqual(proposal.amount, Zatoshi(1_000_000 - 50_000 - 10_000))
     }
@@ -1118,7 +1140,7 @@ final class MigrationLogicTests: ZcashTestCase {
         let migration = makeMigration(welding: welding, account: accountA)
 
         do {
-            _ = try await migration.proposeImmediateMigration()
+            _ = try await migration.proposeImmediateMigration(sourcePool: .orchard)
             XCTFail("Expected proposeImmediateMigration to rethrow the address-derivation error")
         } catch ZcashError.rustGetCurrentAddress {
             // expected
@@ -1130,12 +1152,12 @@ final class MigrationLogicTests: ZcashTestCase {
     func testProposeImmediateMigrationRethrowsWhenSendMaxProposalFails() async throws {
         let welding = ZcashRustBackendWeldingMock()
         welding.getCurrentAddressAccountUUIDReturnValue = UnifiedAddress(validatedEncoding: Self.uaString, networkType: .testnet)
-        welding.proposeSendMaxTransferAccountUUIDRecipientMemoOrchardOnlyThrowableError =
+        welding.proposeImmediateMigrationSweepAccountUUIDRecipientSourcePoolThrowableError =
             ZcashError.rustProposeSendMaxTransfer(RedactedRustError(kind: .unclassified, message: "boom"))
         let migration = makeMigration(welding: welding, account: accountA)
 
         do {
-            _ = try await migration.proposeImmediateMigration()
+            _ = try await migration.proposeImmediateMigration(sourcePool: .orchard)
             XCTFail("Expected proposeImmediateMigration to rethrow the send-max proposal error")
         } catch ZcashError.rustProposeSendMaxTransfer {
             // expected

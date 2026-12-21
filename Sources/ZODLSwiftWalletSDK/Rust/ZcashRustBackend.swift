@@ -2721,18 +2721,17 @@ struct ZcashRustBackend: ZcashRustBackendWelding, LocalBalanceProviding {
 
     // DB-READ (audited 2026-08-03): propose_send_max_transfer with lock_inputs = None — write
     // branch statically gated off; selection over a shared read-only reference.
-    func proposeSendMaxTransfer(
+    func proposeImmediateMigrationSweep(
         accountUUID: AccountUUID,
-        recipient: String,
-        memo: MemoBytes?,
-        orchardOnly: Bool
+        recipient: UnifiedAddress,
+        sourcePool: MigrationSourcePool
     ) async throws -> FfiProposal {
         return try proposeSendMaxTransfer(
             accountUUID: accountUUID,
-            address: recipient,
-            memo: memo,
+            address: recipient.stringEncoded,
+            memo: nil,
             ffiMode: MaxSpendable,
-            lane: orchardOnly ? .orchardMigration : .user(.consensus)
+            lane: sourcePool == .sapling ? .saplingMigration : .orchardMigration
         )
     }
 

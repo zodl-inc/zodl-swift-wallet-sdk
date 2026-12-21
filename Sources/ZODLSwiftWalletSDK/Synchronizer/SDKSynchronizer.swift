@@ -1941,8 +1941,11 @@ public class SDKSynchronizer: AwaitableStopSynchronizer {
         try await migrationHost.migration(for: accountUUID).proposeMigrationTransfers()
     }
 
-    public func proposeImmediateMigration(accountUUID: AccountUUID) async throws -> ImmediateMigrationProposal {
-        try await migrationHost.migration(for: accountUUID).proposeImmediateMigration()
+    public func proposeImmediateMigration(
+        accountUUID: AccountUUID,
+        sourcePool: MigrationSourcePool
+    ) async throws -> ImmediateMigrationProposal {
+        try await migrationHost.migration(for: accountUUID).proposeImmediateMigration(sourcePool: sourcePool)
     }
 
     public func recordImmediateMigration(accountUUID: AccountUUID, txid: Data) async throws {

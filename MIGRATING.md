@@ -1,5 +1,31 @@
 # Migrating from previous versions to _Unreleased_
 
+## `proposeImmediateMigration` takes a source pool
+
+`proposeImmediateMigration(accountUUID:sourcePool:)` is now the `Synchronizer` requirement.
+`proposeImmediateMigration(accountUUID:)` stays as a protocol extension method that forwards
+`.orchard`, so callers compile unchanged. A conformer or test double that implemented the
+one-argument form must implement the two-argument form.
+
+Before:
+
+```swift
+func proposeImmediateMigration(accountUUID: AccountUUID) async throws -> ImmediateMigrationProposal {
+    // ...
+}
+```
+
+After:
+
+```swift
+func proposeImmediateMigration(
+    accountUUID: AccountUUID,
+    sourcePool: MigrationSourcePool
+) async throws -> ImmediateMigrationProposal {
+    // ...
+}
+```
+
 ## Conformers of `Synchronizer`, `ClosureSynchronizer` and `CombineSynchronizer`
 
 The three protocols gain the draft Quantum Safe API's `quantumSafeAvailability(accountUUID:)`,
