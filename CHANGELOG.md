@@ -6,6 +6,8 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 # Unreleased
 
+# 9.0.1 - 2026-12-21
+
 ## Fixed
 
 - The state a `SlipstreamSynchronizer` sync pass starts with now reports `SynchronizerState.isSpendableMasked == true`,
