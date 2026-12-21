@@ -31,7 +31,7 @@ final class SlipstreamMaskMetadataTests: ZcashTestCase {
     /// One account with a non-zero spendable balance, so masking (which zeroes `spendableValue`)
     /// is actually observable — a fixture whose balance is already zero could not tell a masked
     /// emission from an unmasked one.
-    private func maskMetadataWalletSummary() -> WalletSummary {
+    private func maskMetadataWalletSummary(unshielded: Zatoshi = .zero) -> WalletSummary {
         let account = AccountUUID(id: [UInt8](repeating: 9, count: 16))
         let balance = AccountBalance(
             saplingBalance: PoolBalance(
@@ -40,7 +40,7 @@ final class SlipstreamMaskMetadataTests: ZcashTestCase {
                 valuePendingSpendability: .zero
             ),
             orchardBalance: .zero,
-            unshielded: .zero
+            unshielded: unshielded
         )
         return WalletSummary(
             accountBalances: [account: balance],
@@ -122,7 +122,13 @@ final class SlipstreamMaskMetadataTests: ZcashTestCase {
 
         // 3. The engine goes "mid-close": walletSummary() returns nil, so the next tick has no
         //    fresh summary of its own and must fall back to `latestState` for BOTH the balances
-        //    and the flag that describes them — never the flag step 2 left behind.
+        //    and the flag that describes them — never the flag step 2 left behind. The engine is
+        //    put back to the condition the retained balances were read under, because the state a
+        //    pass starts with follows the engine's own mask; only the standalone read's leftover
+        //    could still move the flag, which is what this test is about.
+        await engine.setNextSnapshot(
+            SlipstreamSnapshot.testSyncing(progressPermille: 100, tipFresh: initiallyMasked ? 0 : 1)
+        )
         await engine.setNextWalletSummary(nil)
         try await sync.start(retry: false)
 
@@ -180,6 +186,119 @@ final class SlipstreamMaskMetadataTests: ZcashTestCase {
         )
 
         sync.stop()
+    }
+
+    // MARK: - The state a pass starts with follows the engine's own mask
+
+    /// After a stop longer than the freshness window, the engine clears its chain-tip freshness
+    /// when the pass starts, so every live balance read is masked from that moment. The state the
+    /// pass starts with must say so too, with the balances it carries over masked to match: a client
+    /// pairing that state's flag with a live read would otherwise see "not masked, nothing spendable".
+    func testStaleRestartStartsThePassMasked() async throws {
+        let pass = try await stoppedPass(establishedMasked: false)
+
+        let started = try await firstSyncingState(
+            restarting: pass,
+            startingWith: SlipstreamSnapshot.testSyncing(progressPermille: 100, tipFresh: 0)
+        )
+
+        XCTAssertTrue(started.isSpendableMasked, "a pass that starts without a fresh tip must start masked")
+        XCTAssertEqual(
+            started.accountsBalances,
+            pass.retainedBalances.mapValues { $0.withSpendableMasked() },
+            "the carried balances must be masked by the shared transform, transparent included"
+        )
+        pass.sync.stop()
+    }
+
+    /// A restart whose chain tip is still fresh publishes exactly what it carried over.
+    func testFreshRestartStartsThePassAsBefore() async throws {
+        let pass = try await stoppedPass(establishedMasked: false)
+
+        let started = try await firstSyncingState(
+            restarting: pass,
+            startingWith: SlipstreamSnapshot.testSyncing(progressPermille: 100, tipFresh: 1)
+        )
+
+        XCTAssertFalse(started.isSpendableMasked)
+        XCTAssertEqual(started.accountsBalances, pass.retainedBalances)
+        pass.sync.stop()
+    }
+
+    /// A recovering engine never masks, whatever its tip freshness, exactly as a fresh balance read
+    /// decides; the state a pass starts with must not apply a stricter rule than the reads after it.
+    func testRecoveringRestartIsNotMasked() async throws {
+        let pass = try await stoppedPass(establishedMasked: false)
+
+        let started = try await firstSyncingState(
+            restarting: pass,
+            startingWith: SlipstreamSnapshot.testSyncing(progressPermille: 100, tipFresh: 0, isRecovering: 1)
+        )
+
+        XCTAssertFalse(started.isSpendableMasked)
+        XCTAssertEqual(started.accountsBalances, pass.retainedBalances)
+        pass.sync.stop()
+    }
+
+    /// Balances that are already masked are carried over as they are. Masking them a second time
+    /// would replace the transparent amount held in `awaitingResolution` with the masked zero.
+    func testMaskedRestartDoesNotMaskTwice() async throws {
+        let pass = try await stoppedPass(establishedMasked: true)
+
+        let started = try await firstSyncingState(
+            restarting: pass,
+            startingWith: SlipstreamSnapshot.testSyncing(progressPermille: 100, tipFresh: 0)
+        )
+
+        XCTAssertTrue(started.isSpendableMasked)
+        XCTAssertEqual(started.accountsBalances, pass.retainedBalances, "masked balances must not be masked again")
+        pass.sync.stop()
+    }
+
+    private struct StoppedPass {
+        let sync: SlipstreamSynchronizer
+        let engine: GatedFakeSlipstreamEngine
+        let retainedBalances: [AccountUUID: AccountBalance]
+    }
+
+    /// Runs a first pass until its own fresh tick has published the fixture, with a transparent
+    /// balance so the mask's transparent handling is visible, masked or not as asked, then stops it.
+    private func stoppedPass(establishedMasked: Bool) async throws -> StoppedPass {
+        let engine = GatedFakeSlipstreamEngine()
+        await engine.setNextWalletSummary(maskMetadataWalletSummary(unshielded: Zatoshi(30_000)))
+        await engine.setNextSnapshot(
+            SlipstreamSnapshot.testSyncing(progressPermille: 100, tipFresh: establishedMasked ? 0 : 1)
+        )
+        let sync = try makeSlipstreamSynchronizer(engine: engine)
+        await sync.setInternalSyncStatusForTesting(.disconnected)
+
+        try await sync.start(retry: false)
+        let established = await waitUntil {
+            sync.latestState.isSpendableMasked == establishedMasked && !sync.latestState.accountsBalances.isEmpty
+        }
+        XCTAssertTrue(established, "the first pass must publish the fixture under isSpendableMasked == \(establishedMasked)")
+
+        sync.stop()
+        let stopped = await waitUntil { sync.latestState.internalSyncStatus == .stopped }
+        XCTAssertTrue(stopped, "the first pass must be parked before the restart")
+        return StoppedPass(sync: sync, engine: engine, retainedBalances: sync.latestState.accountsBalances)
+    }
+
+    /// Restarts the pass with `snapshot` taking effect inside `engine.start()`, where the real engine
+    /// clears its tip freshness, and returns the first `.syncing` state: the one the new pass starts
+    /// with, sent before any tick of that pass can land.
+    private func firstSyncingState(
+        restarting pass: StoppedPass,
+        startingWith snapshot: SlipstreamSnapshot
+    ) async throws -> SynchronizerState {
+        let states = RecordedStates()
+        pass.sync.stateStream.sink { states.append($0) }.store(in: &cancellables)
+        await pass.engine.setSnapshotOnStart(snapshot)
+
+        try await pass.sync.start(retry: false)
+        let started = await waitUntil { states.firstSyncing != nil }
+        XCTAssertTrue(started, "the restarted pass must publish the state it starts with")
+        return try XCTUnwrap(states.firstSyncing)
     }
 
     // MARK: - Status-only and stop emissions never re-derive the mask

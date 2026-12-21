@@ -27,7 +27,8 @@ extension SlipstreamSynchronizer {
     /// (fresh wallet: no tip, no floor) emits cold `.disconnected`, as before.
     /// - Parameter isSpendableMasked: whether the [#1591] mask was applied to `accountsBalances`.
     ///   Passed in rather than re-derived from `snapshot` so the mask predicate keeps a single
-    ///   definition, in `walletBalanceSnapshots()`, which is what produced these balances. The
+    ///   definition, `spendableMasked(by:)`, applied by `walletBalanceSnapshots()`, which is what
+    ///   produced these balances. The
     ///   default exists only to keep this function's parameter count under SwiftLint's
     ///   `function_parameter_count` limit and fails SAFE: a call site that forgets the argument
     ///   gets a masked, never an over-trusted, state — every existing call site passes it
