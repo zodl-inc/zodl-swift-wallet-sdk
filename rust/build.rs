@@ -53,6 +53,7 @@ fn main() {
         .rename_item("TxIds", "FfiTxIds")
         .rename_item("TransactionData", "FfiTransactionData")
         .rename_item("MaxSpendMode", "FfiMaxSpendMode")
+        .rename_item("SendMaxLane", "FfiSendMaxLane")
         .rename_item("TransactionStatus", "FfiTransactionStatus")
         .rename_item("TransactionDataRequest", "FfiTransactionDataRequest")
         .rename_item("TransactionDataRequests", "FfiTransactionDataRequests")

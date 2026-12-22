@@ -1102,6 +1102,18 @@ pub enum MaxSpendMode {
     Everything,
 }
 
+/// Selects which proposal `zcashlc_propose_send_max_transfer` builds.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SendMaxLane {
+    /// The user's Send Max: spends from both Sapling and Orchard, held to the caller's size bound.
+    UserSendMax,
+    /// The immediate migration sweep of the account's spendable Orchard notes into Ironwood.
+    OrchardMigrationSweep,
+    /// The immediate migration sweep of the account's spendable Sapling notes into Ironwood.
+    SaplingMigrationSweep,
+}
+
 /// Metadata about the status of a transaction obtained by inspecting the chain state.
 #[repr(C, u8)]
 pub enum TransactionStatus {

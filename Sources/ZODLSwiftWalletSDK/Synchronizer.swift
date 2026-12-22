@@ -1757,7 +1757,7 @@ public protocol Synchronizer: AnyObject {
     func proposeMigrationTransfers(accountUUID: AccountUUID) async throws -> MigrationSchedule
 
     /// Proposes the immediate (single-transaction) migration: an ordinary send-max that spends ALL
-    /// spendable Orchard notes of `accountUUID` and pays everything minus the ZIP-317 fee to the
+    /// spendable notes of `accountUUID` in `sourcePool` and pays everything minus the ZIP-317 fee to the
     /// account's own unified address -- post-NU6.3 the payment lands in the Ironwood pool (the UA's
     /// Orchard receiver doubles as the Ironwood receiver). Deterministic for unchanged wallet state.
     ///
@@ -1771,12 +1771,24 @@ public protocol Synchronizer: AnyObject {
     /// The network-upgrade gate pauses only new scheduled work, so the immediate migration remains available
     /// at every height. Its submission still requires a valid consensus branch and expiry for the
     /// next block, judged against the higher of the wallet's tip and the submission server's height.
+    ///
+    /// ``MigrationSourcePool/sapling`` sweeps the spendable Sapling notes only, and never touches
+    /// Orchard funds. Like the Orchard sweep, it pays the account's own unified address, so the
+    /// value lands in Ironwood and the swept amount is visible on chain as it crosses pools.
+    /// Building the Sapling transaction needs the Sapling proving parameters, which
+    /// ``createProposedTransactions(proposal:spendingKey:)`` downloads.
     /// - Parameter accountUUID: the account to propose the immediate migration for.
+    /// - Parameter sourcePool: the pool to sweep.
     /// - Throws: the rust layer's `InsufficientFunds` (mapped) when the fee would consume the whole
-    ///   balance, and `ZcashError.rustProposalTransactionTooLarge` when the Orchard notes are more than
+    ///   balance, and `ZcashError.rustProposalTransactionTooLarge` when the notes are more than
     ///   one transaction can spend within the relay limit of ZIP 273 (320,000 bytes), which
-    ///   ``proposeMigrationTransfers(accountUUID:)`` migrates instead.
-    func proposeImmediateMigration(accountUUID: AccountUUID) async throws -> ImmediateMigrationProposal
+    ///   ``proposeMigrationTransfers(accountUUID:)`` migrates instead for Orchard. A Sapling sweep
+    ///   that cannot fit one transaction throws `ZcashError.rustProposalTransactionTooLarge` or
+    ///   `ZcashError.rustProposalShieldedActionLimitExceeded`.
+    func proposeImmediateMigration(
+        accountUUID: AccountUUID,
+        sourcePool: MigrationSourcePool
+    ) async throws -> ImmediateMigrationProposal
 
     /// Records a broadcast immediate-migration sweep in the SDK migration store so the platform
     /// migration state machine reports it: `InProgress` (0 of 1) while unmined, `Complete` once
@@ -2703,8 +2715,17 @@ public extension Synchronizer {
         throw MigrationUnimplemented(member: #function)
     }
 
-    func proposeImmediateMigration(accountUUID: AccountUUID) async throws -> ImmediateMigrationProposal {
+    func proposeImmediateMigration(
+        accountUUID: AccountUUID,
+        sourcePool: MigrationSourcePool
+    ) async throws -> ImmediateMigrationProposal {
         throw MigrationUnimplemented(member: #function)
+    }
+
+    /// Proposes the immediate migration of the account's spendable Orchard notes. Forwards to
+    /// ``proposeImmediateMigration(accountUUID:sourcePool:)`` with ``MigrationSourcePool/orchard``.
+    func proposeImmediateMigration(accountUUID: AccountUUID) async throws -> ImmediateMigrationProposal {
+        try await proposeImmediateMigration(accountUUID: accountUUID, sourcePool: .orchard)
     }
 
     func recordImmediateMigration(accountUUID: AccountUUID, txid: Data) async throws {

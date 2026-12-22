@@ -447,7 +447,7 @@ final class SlipstreamSynchronizerMigrationTests: ZcashTestCase {
         balance.feeRequired = 10_000
         step.balance = balance
         proposal.steps = [step]
-        welding.proposeSendMaxTransferAccountUUIDRecipientMemoOrchardOnlyReturnValue = proposal
+        welding.proposeImmediateMigrationSweepAccountUUIDRecipientSourcePoolReturnValue = proposal
         let synchronizer = try makeSynchronizer(migrationHost: makeHost(welding: welding))
 
         let immediateProposal = try await synchronizer.proposeImmediateMigration(accountUUID: accountUUID)
@@ -455,7 +455,30 @@ final class SlipstreamSynchronizerMigrationTests: ZcashTestCase {
         XCTAssertEqual(immediateProposal.fee, Zatoshi(10_000))
         XCTAssertEqual(immediateProposal.amount, Zatoshi(500_000 - 10_000))
         XCTAssertEqual(welding.getCurrentAddressAccountUUIDReceivedAccountUUID, accountUUID)
-        XCTAssertEqual(welding.proposeSendMaxTransferAccountUUIDRecipientMemoOrchardOnlyReceivedArguments?.recipient, ownAddress.stringEncoded)
+        XCTAssertEqual(welding.proposeImmediateMigrationSweepAccountUUIDRecipientSourcePoolReceivedArguments?.recipient, ownAddress)
+        XCTAssertEqual(welding.proposeImmediateMigrationSweepAccountUUIDRecipientSourcePoolReceivedArguments?.sourcePool, .orchard)
+    }
+
+    func testProposeImmediateMigrationForwardsTheSourcePool() async throws {
+        let welding = ZcashRustBackendWeldingMock()
+        welding.getCurrentAddressAccountUUIDReturnValue = UnifiedAddress(validatedEncoding: Self.uaString, networkType: .testnet)
+        var proposal = FfiProposal()
+        var step = FfiProposalStep()
+        var input = FfiProposedInput()
+        var receivedOutput = FfiReceivedOutput()
+        receivedOutput.value = 500_000
+        input.receivedOutput = receivedOutput
+        step.inputs = [input]
+        var balance = FfiTransactionBalance()
+        balance.feeRequired = 10_000
+        step.balance = balance
+        proposal.steps = [step]
+        welding.proposeImmediateMigrationSweepAccountUUIDRecipientSourcePoolReturnValue = proposal
+        let synchronizer = try makeSynchronizer(migrationHost: makeHost(welding: welding))
+
+        _ = try await synchronizer.proposeImmediateMigration(accountUUID: accountUUID, sourcePool: .sapling)
+
+        XCTAssertEqual(welding.proposeImmediateMigrationSweepAccountUUIDRecipientSourcePoolReceivedArguments?.sourcePool, .sapling)
     }
 
     /// `recordImmediateMigration` forwards the account and txid to the per-account actor, which in

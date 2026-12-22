@@ -1,5 +1,39 @@
 # Migrating from previous versions to _Unreleased_
 
+## `proposeImmediateMigration` takes a source pool
+
+`proposeImmediateMigration(accountUUID:sourcePool:)` is now the `Synchronizer` requirement.
+`proposeImmediateMigration(accountUUID:)` stays as a protocol extension method that forwards
+`.orchard`, so callers compile unchanged.
+
+A conformer or test double that implements only the one-argument form still compiles, but that
+method no longer satisfies a requirement. A call through `Synchronizer` (an `any Synchronizer`
+value, or a generic constrained to `Synchronizer`) reaches the default
+`proposeImmediateMigration(accountUUID:sourcePool:)` instead, and that default throws. The error is
+not a `ZcashError`; its `localizedDescription` is
+"Synchronizer.proposeImmediateMigration(accountUUID:sourcePool:) has no default implementation.
+Override this member in your Synchronizer conformer to provide migration support." Implement the
+two-argument form instead.
+
+Before:
+
+```swift
+func proposeImmediateMigration(accountUUID: AccountUUID) async throws -> ImmediateMigrationProposal {
+    // ...
+}
+```
+
+After:
+
+```swift
+func proposeImmediateMigration(
+    accountUUID: AccountUUID,
+    sourcePool: MigrationSourcePool
+) async throws -> ImmediateMigrationProposal {
+    // ...
+}
+```
+
 ## Conformers of `Synchronizer`, `ClosureSynchronizer` and `CombineSynchronizer`
 
 The three protocols gain the draft Quantum Safe API's `quantumSafeAvailability(accountUUID:)`,

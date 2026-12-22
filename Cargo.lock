@@ -3446,7 +3446,7 @@ dependencies = [
 
 [[package]]
 name = "libzcashlc"
-version = "9.0.1"
+version = "9.1.0"
 dependencies = [
  "aes-gcm 0.10.3",
  "anyhow",
