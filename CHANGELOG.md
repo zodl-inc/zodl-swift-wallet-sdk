@@ -6,6 +6,13 @@ and this library adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 # Unreleased
 
+## Fixed
+
+- `SDKSynchronizer` no longer asks the server for compact blocks above the last block of the range it is syncing.
+  Near the chain tip it asked for up to 300 blocks that did not exist yet, so the sync could never finish against
+  a server that refuses such a request as a whole (`OUT_OF_RANGE`) instead of sending the blocks it has. There is
+  nothing to change at a call site.
+
 # 9.2.0 - 2026-12-24
 
 ## Added
