@@ -137,7 +137,12 @@ actor BlockDownloaderImpl {
                 } else {
                     // In case that limit is larger than Constants.rebuildStreamAfterBatchesCount * batchSize we need to set upper bound of the range like
                     // this. This is not normal operational mode but something can request to download whole sync range at one go for example.
-                    let streamRange = range.lowerBound...max(downloadToHeight, range.lowerBound + maxAmountBlocksDownloadedByStream)
+                    // The stream never ends past the sync range: its upper bound is the last block the server is known to have, and some
+                    // servers refuse a whole range that ends above their latest block instead of sending the blocks they do have.
+                    let streamRange = range.lowerBound...min(
+                        syncRange.upperBound,
+                        max(downloadToHeight, range.lowerBound + maxAmountBlocksDownloadedByStream)
+                    )
                     logger.debug("Creating new stream for range \(streamRange.lowerBound)...\(streamRange.upperBound)")
 
                     downloadStreamCreatedAtRange = streamRange
